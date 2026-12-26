@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>docx-press</title>
+<input type="file" accept=".docx" />
+<pre></pre>
+<iframe width="100%" height="900"></iframe>
+<script type="module">
+  import { createRenderer, embeddedFonts, fontsFrom, installedFonts } from './dist/browser.js'
+
+  const renderer = await createRenderer({
+    fonts: [embeddedFonts(), installedFonts(), fontsFrom('./test/fonts/')],
+  })
+  document.querySelector('input').onchange = async ({ target }) => {
+    const docx = new Uint8Array(await target.files[0].arrayBuffer())
+    const start = performance.now()
+    const { pdf, warnings } = await renderer.render(docx)
+    const time = `${(performance.now() - start).toFixed(1)} ms, fonts included`
+    document.querySelector('pre').textContent = [time, ...warnings].join('\n')
+    document.querySelector('iframe').src = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }))
+  }
+</script>

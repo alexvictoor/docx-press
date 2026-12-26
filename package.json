@@ -1,0 +1,29 @@
+{
+  "name": "docx-press",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "exports": {
+    ".": {
+      "node": "./dist/node.js",
+      "default": "./dist/browser.js"
+    }
+  },
+  "bin": { "docx-press": "./dist/cli.js" },
+  "files": ["dist"],
+  "scripts": {
+    "build": "node build.ts",
+    "test": "node --test 'test/*.test.ts'",
+    "type-check": "tsc",
+    "bench": "node bench/run.ts"
+  },
+  "dependencies": {
+    "brotli": "2.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

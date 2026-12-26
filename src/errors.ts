@@ -1,0 +1,5 @@
+export const notADocx = (reason: string) => new Error(`not a docx file: ${reason}`)
+export const invalidXml = (reason: string) => new Error(`invalid XML: ${reason}`)
+export const invalidFont = () => new Error('the font could not be read')
+export const noFont = () => new Error('at least one font is needed')
+export const pdfNotWritten = (reason: string) => new Error(`the PDF could not be written: ${reason}`)
