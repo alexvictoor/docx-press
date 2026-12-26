@@ -164,7 +164,8 @@ function readLevel(reader: XmlReader, theme: Theme): Level {
   return { ...level, unsupported }
 }
 
-function formatNumber(number: number, format: string): string | undefined {
+/** Nothing for a format that is not supported. */
+export function formatNumber(number: number, format: string): string | undefined {
   switch (format) {
     case 'decimal':
     case 'bullet':

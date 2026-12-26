@@ -43,6 +43,11 @@ Word was not available to measure against. The rules come from ECMA-376 and from
   other line spacings add their space, the height that a border takes in a row, and the size (65 %) and the place (up a
   third, down 14 %) of superscript and subscript.
 
+## Headers are laid out twice
+Their height decides where the text of a page starts, so they are measured first. They are drawn once the text is laid
+out, because the number of pages is known only then. A page number inside the text itself is not computed: it shows the
+result stored in the file, with a warning.
+
 ## Links lead to pages and messages only
 A docx is not trusted. A link is clickable when it starts with `http`, `https`, `mailto` or `tel`. Any other one, such as
 a file or a script, stays plain text with a warning.

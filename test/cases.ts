@@ -635,7 +635,105 @@ const DETAILS: readonly Case[] = [
   },
 ]
 
+const headers = (names: Record<string, string>, more: Record<string, string> = {}) => ({
+  'word/_rels/document.xml.rels': `<Relationships>${Object.keys(names).map((name) => `<Relationship Id="${name}" Target="${name}.xml"/>`).join('')}</Relationships>`,
+  ...Object.fromEntries(Object.entries(names).map(([name, body]) => [`word/${name}.xml`, `<w:hdr>${body}</w:hdr>`])),
+  ...more,
+})
+const reference = (kind: 'header' | 'footer', type: string, id: string) => `<w:${kind}Reference w:type="${type}" r:id="${id}"/>`
+/** A page with room for two lines of text, and 5 points between its edges and what repeats on it. */
+const headed = (references: string, more = '', top = 400) =>
+  `<w:sectPr>${references}<w:pgSz w:w="4000" w:h="1400"/><w:pgMar w:left="200" w:right="200" w:top="${top}" w:bottom="400" w:header="100" w:footer="100"/>${more}</w:sectPr>`
+const char = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`
+const field = (instruction: string, result: string) =>
+  `${char('begin')}<w:r><w:instrText>${instruction}</w:instrText></w:r>${char('separate')}${run(result)}${char('end')}`
+const BREAK = '<w:r><w:br w:type="page"/></w:r>'
+
+/** Text that repeats on each page. */
+const HEADERS: readonly Case[] = [
+  {
+    // Some programs write the character where Word writes `w:tab`.
+    name: 'a tab character inside text as a tab',
+    body: paragraph(run('a\tb'), '<w:tabs><w:tab w:val="right" w:pos="2000"/></w:tabs>'),
+    pages: one(serif('72,80.91', 'a'), serif('167,80.91', 'b')),
+  },
+  {
+    name: 'a header and a footer with the page number and the page count',
+    body: ['a', 'b', 'c'].map((text) => paragraph(run(text))).join('') + headed(reference('header', 'default', 'h') + reference('footer', 'default', 'f')),
+    parts: headers({ h: paragraph(run('H')), f: paragraph(field(' PAGE ', '9') + run('/') + `<w:fldSimple w:instr="NUMPAGES">${run('9')}</w:fldSimple>`) }),
+    needs: ['Times New Roman: /0123456789Habc'],
+    pages: [
+      ['200 x 70', serif('10,28.91', 'a'), serif('10,40.41', 'b'), serif('10,13.91', 'H'), serif('10,62.41', '1'), serif('15,62.41', '/'), serif('17.78,62.41', '2')],
+      ['200 x 70', serif('10,28.91', 'c'), serif('10,13.91', 'H'), serif('10,62.41', '2'), serif('15,62.41', '/'), serif('17.78,62.41', '2')],
+    ],
+  },
+  {
+    name: 'a field without a result, in a header',
+    body: paragraph(run('a')) + headed(reference('header', 'default', 'h')),
+    parts: headers({ h: `<w:p><w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:fldChar w:fldCharType="begin"/><w:instrText>PAGE \\* ROMAN \\* MERGEFORMAT</w:instrText><w:fldChar w:fldCharType="end"/></w:r></w:p>` }),
+    pages: [['200 x 70', serif('10,28.91', 'a'), serif('10,13.91', 'I', '10pt FF0000')]],
+  },
+  {
+    name: 'text below a tall header',
+    body: paragraph(run('a')) + paragraph(run('b')) + headed(reference('header', 'default', 'h')),
+    parts: headers({ h: lines('H', 'I') }),
+    pages: ['a', 'b'].map((text) => ['200 x 70', serif('10,36.91', text), serif('10,13.91', 'H'), serif('10,25.41', 'I')]),
+  },
+  {
+    name: 'text above a tall footer',
+    body: paragraph(run('a')) + paragraph(run('b')) + headed(reference('footer', 'default', 'f')),
+    parts: headers({ f: lines('F', 'G') }),
+    pages: ['a', 'b'].map((text) => ['200 x 70', serif('10,28.91', text), serif('10,50.91', 'F'), serif('10,62.41', 'G')]),
+  },
+  {
+    // A negative margin holds whatever the height of the header.
+    name: 'text that a tall header does not move',
+    body: paragraph(run('a')) + headed(reference('header', 'default', 'h'), '', -400),
+    parts: headers({ h: lines('H', 'I') }),
+    pages: [['200 x 70', serif('10,28.91', 'a'), serif('10,13.91', 'H'), serif('10,25.41', 'I')]],
+  },
+  {
+    name: 'other headers on the first page and on even pages, from a page number on',
+    body: paragraph(run('a') + BREAK + run('b') + BREAK + run('c')) +
+      headed(['first', 'even', 'default'].map((type) => reference('header', type, type)).join(''), '<w:pgNumType w:start="4" w:fmt="lowerRoman"/><w:titlePg/>'),
+    parts: headers({ first: paragraph(run('F')), even: paragraph(run('E')), default: paragraph(run('D') + field('PAGE', '9')) },
+      { 'word/settings.xml': '<w:settings><w:evenAndOddHeaders/></w:settings>' }),
+    pages: [
+      ['200 x 70', serif('10,28.91', 'a'), serif('10,13.91', 'F')],
+      ['200 x 70', serif('10,28.91', 'b'), serif('10,13.91', 'D'), serif('17.22,13.91', 'v')],
+      ['200 x 70', serif('10,28.91', 'c'), serif('10,13.91', 'E')],
+    ],
+  },
+  {
+    name: 'headers for the first page and for even pages that are turned off',
+    body: paragraph(run('a')) + headed(['first', 'even', 'default'].map((type) => reference('header', type, type)).join(''), '<w:titlePg w:val="0"/>'),
+    parts: headers({ first: paragraph(run('F')), even: paragraph(run('E')), default: paragraph(run('D')) }),
+    pages: [['200 x 70', serif('10,28.91', 'a'), serif('10,13.91', 'D')]],
+  },
+  {
+    name: 'a header with the links of its own part, a border and a table',
+    body: paragraph(run('a')) + headed(reference('header', 'default', 'h')),
+    parts: headers({ h: table([2000], row(cell(`<w:p><w:hyperlink r:id="r1">${run('H')}</w:hyperlink></w:p>`)), `${FLUSH}<w:tblBorders>${border('top', 8)}</w:tblBorders>`) },
+      { ...MODERN, 'word/_rels/h.xml.rels': LINKS['word/_rels/document.xml.rels'] }),
+    pages: [['200 x 70', serif('10,28.91', 'a'), serif('10,14.91', 'H'), 'fill 10,5 100 x 1 000000', 'link 10,6 7.22 x 11.07 https://example.com/a?b=1&c=2']],
+  },
+  {
+    name: 'fields with the result that the file holds, with warnings',
+    body: paragraph(field('DATE', 'a') + field('PAGE', 'b') + char('begin') + run('x') + char('separate') + field('REF x', 'c') + char('end')),
+    pages: one(serif('72,80.91', 'abc')),
+    warnings: ['unsupported element: field DATE', 'unsupported element: field PAGE', 'unsupported element: field REF', 'unsupported element: fldChar'],
+  },
+  {
+    name: 'page numbers in a form that is not supported, with a warning',
+    body: paragraph(run('a')) + headed(reference('header', 'default', 'h'), '<w:pgNumType w:fmt="hebrew1"/>'),
+    parts: headers({ h: paragraph(field('PAGE', '9')) }),
+    pages: [['200 x 70', serif('10,28.91', 'a'), serif('10,13.91', '1')]],
+    warnings: ['unsupported element: pgNumType'],
+  },
+]
+
 export const CASES: readonly Case[] = [
+  ...HEADERS,
   ...DETAILS,
   ...FORMATTING,
   ...LISTS,
@@ -1252,15 +1350,19 @@ export const CASES: readonly Case[] = [
   {
     name: 'unread parts',
     body: '',
-    parts: Object.fromEntries(['endnotes', 'footer1', 'footnotes', 'header1', 'numbering', 'settings'].map((part) => [`word/${part}.xml`, '<x/>'])),
+    parts: {
+      ...Object.fromEntries(['footer1', 'header1', 'numbering', 'settings'].map((part) => [`word/${part}.xml`, '<x/>'])),
+      'word/endnotes.xml': '<w:endnotes><w:endnote w:type="separator"/><w:endnote w:id="1"><w:p/></w:endnote></w:endnotes>',
+      // The line that would stand above the notes, but no note.
+      'word/footnotes.xml': '<w:footnotes><w:footnote w:type="separator"/><w:footnote w:type="continuationSeparator"/></w:footnotes>',
+    },
     pages: [
       ['612 x 792'],
     ],
     warnings: [
-      'part not read: word/endnotes.xml',
       'part not read: word/footer1.xml',
-      'part not read: word/footnotes.xml',
       'part not read: word/header1.xml',
+      'part not read: word/endnotes.xml',
     ],
   },
   {

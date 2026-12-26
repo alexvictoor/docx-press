@@ -1,5 +1,5 @@
 import { NO_FILL } from './colours.ts'
-import { type Band, Column, type Fill, addFill, closeGap, emptyBand, place } from './columns.ts'
+import { type Band, type Column, type Fill, type Piece, Stack, addFill, emptyBand, place } from './columns.ts'
 import type { Block } from './document.ts'
 import type { Border } from './borders.ts'
 import type { Cell, Row, Table } from './tables.ts'
@@ -12,12 +12,6 @@ export interface Span {
 
 export type Compose = (blocks: readonly Block[], column: Column, span: Span) => void
 
-/** Some content of a cell, from the top of its row. */
-interface Piece {
-  readonly top: number
-  readonly band: Band
-}
-
 /** The content of a cell that falls in one row. */
 interface Content {
   readonly pieces: readonly Piece[]
@@ -29,36 +23,6 @@ interface Content {
 interface RowLayout {
   readonly height: number
   readonly contents: readonly Content[]
-}
-
-/** The content of a cell, stacked without an end. */
-class CellColumn extends Column {
-  readonly pieces: Piece[] = []
-  #height = 0
-
-  get room(): number {
-    return Infinity
-  }
-
-  get isEmpty(): boolean {
-    return false
-  }
-
-  add(band: Band): void {
-    const top = this.#height + this.gap
-    closeGap(band, this.gap)
-    this.gap = 0
-    this.pieces.push({ top, band })
-    this.#height = top + band.height
-  }
-
-  /** A cell has no pages. */
-  continueOnNextPage(): void {}
-
-  finish(): number {
-    this.startOther()
-    return this.#height + this.gap
-  }
 }
 
 /** Hides the noise of adding fractions, in points. */
@@ -227,7 +191,7 @@ class TableDrawing {
 
   #contentOf(cell: Cell): { pieces: Piece[]; height: number } {
     const [left, right] = this.#sidesOf(cell)
-    const column = new CellColumn(this.#addsSpacing)
+    const column = new Stack(this.#addsSpacing)
     const width = Math.max(0, right - left - cell.margins.left - cell.margins.right)
     this.#compose(cell.blocks, column, { left: left + cell.margins.left, width })
     return { height: column.finish(), pieces: column.pieces }

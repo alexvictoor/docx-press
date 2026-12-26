@@ -100,9 +100,11 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [ ] draws charts, SmartArt, EMF, WMF, VML
 
 ## 11. Headers, footers, fields
-- [ ] draws the header and footer, per first, even and default type
-- [ ] computes PAGE and NUMPAGES
-- [ ] shows the cached result of any other field
+- [x] draws the header and footer, per first, even and default type
+- [x] computes PAGE and NUMPAGES in headers and footers
+- [ ] computes PAGE and NUMPAGES inside the text
+- [x] shows the cached result of any other field, with a warning
+- [ ] numbers the pages per section and per chapter
 - [x] links to web and mail addresses
 - [ ] links to bookmarks, and builds the PDF outline
 

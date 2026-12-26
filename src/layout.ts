@@ -1,13 +1,15 @@
 import { NO_BORDERS, type ParagraphBorder } from './borders.ts'
 import { NO_FILL } from './colours.ts'
-import { type Band, type Column, type Link, type Page, Pages, emptyBand } from './columns.ts'
+import { type Band, type Column, type Link, type Page, Pages, Stack, emptyBand, place } from './columns.ts'
 import type { Picture } from './drawings.ts'
 import type { ImageFile } from './images.ts'
 import type { Block, DocxDocument, Inline, Paragraph } from './document.ts'
 import { noFont } from './errors.ts'
+import type { PageField } from './fields.ts'
 import { Face, Glyphs, Run } from './faces.ts'
 import type { Font } from './font.ts'
 import { type FontSet, describeRequest } from './fonts.ts'
+import { formatNumber } from './numbering.ts'
 import type { Settings } from './settings.ts'
 import type { ParagraphStyle, TextStyle } from './styles.ts'
 import { type Span, drawTable } from './table-layout.ts'
@@ -61,11 +63,10 @@ interface Joins {
 
 export function layOut(document: DocxDocument, fonts: FontSet): Layout {
   if (fonts.isEmpty && document.blocks.length > 0) throw noFont()
-  const { page, settings } = document
-  const pages = new Pages(page, settings.addsSpacing)
+  const { page } = document
   const composer = new Composer(fonts, document)
   const span = { left: page.left, width: page.width - page.left - page.right }
-  composer.add(document.blocks, pages, span)
+  const pages = composePages(document, composer, span)
   const replaced = document.fontsInUse().flatMap(({ family, bold, italic }) => {
     // A document that names no family gets the default font, which is not a replacement.
     if (family === undefined) return []
@@ -75,7 +76,7 @@ export function layOut(document: DocxDocument, fonts: FontSet): Layout {
   })
   const missing = [...composer.missing].sort((a, b) => a - b).map((c) => String.fromCodePoint(c))
   return {
-    pages: pages.finish(),
+    pages,
     faces: composer.faces,
     images: document.images,
     warnings: [
@@ -86,9 +87,50 @@ export function layOut(document: DocxDocument, fonts: FontSet): Layout {
   }
 }
 
+/** Lays out the text, then what repeats on each page: the number of pages is known only then. */
+function composePages(document: DocxDocument, composer: Composer, span: Span): Page[] {
+  const { page, settings, pageNumbers, headers, footers } = document
+  const isEven = (index: number) => settings.hasEvenHeaders && (pageNumbers.start + index) % 2 === 0
+  const kindOf = (index: number) => (document.hasTitlePage && index === 0 ? 'first' : isEven(index) ? 'even' : 'default')
+  const stack = (blocks: readonly Block[]) => {
+    const stack = new Stack(settings.addsSpacing)
+    composer.add(blocks, stack, span)
+    return { pieces: stack.pieces, height: stack.finish() }
+  }
+  // Measured first: a page may open in the middle of a paragraph.
+  const heights = new Map(
+    [headers, footers].flatMap(({ first, even, default: other }) =>
+      [first, even, other].flatMap((blocks) => (blocks ? [[blocks, stack(blocks).height] as const] : [])),
+    ),
+  )
+  const marginOf = (margin: number, distance: number, blocks: readonly Block[] | undefined) =>
+    margin < 0 ? -margin : blocks ? Math.max(margin, distance + (heights.get(blocks) ?? 0)) : margin
+  const pages = new Pages(page, settings.addsSpacing, (index) => ({
+    top: marginOf(page.top, page.header, headers[kindOf(index)]),
+    bottom: page.height - marginOf(page.bottom, page.footer, footers[kindOf(index)]),
+  }))
+  composer.add(document.blocks, pages, span)
+  const all = pages.finish()
+  for (const [index, onto] of all.entries()) {
+    composer.pageField = ({ value, format }) => {
+      const [number, usual] = value === 'page' ? [pageNumbers.start + index, pageNumbers.format] : [all.length, 'decimal']
+      return formatNumber(number, format ?? usual) ?? String(number)
+    }
+    const header = headers[kindOf(index)]
+    if (header) for (const { top, band } of stack(header).pieces) place(band, page.header + top, onto)
+    const footer = footers[kindOf(index)]
+    if (!footer) continue
+    const { pieces, height } = stack(footer)
+    for (const { top, band } of pieces) place(band, page.height - page.footer - height + top, onto)
+  }
+  return all
+}
+
 /** Turns paragraphs into lines, and tables into rows. */
 class Composer {
   readonly missing = new Set<number>()
+  /** What a field shows on the page that is composed. */
+  pageField: (field: PageField) => string = () => '1'
   readonly #fonts: FontSet
   readonly #settings: Settings
   readonly #images: ReadonlyMap<string, ImageFile>
@@ -105,14 +147,14 @@ class Composer {
     return [...this.#faces.values()]
   }
 
-  add(blocks: readonly Block[], column: Column, span: Span): void {
+  add(blocks: readonly Block[], column: Column, span: Span, isInCell = false): void {
     for (const [index, block] of blocks.entries()) {
       if (block.type === 'paragraph') {
         const joins = { above: areJoined(blocks[index - 1], block), below: areJoined(block, blocks[index + 1]) }
         this.#addParagraph(block, column, span, joins)
       } else {
-        const alignsText = this.#settings.alignsTableText && column instanceof Pages
-        const compose = (content: readonly Block[], cell: Column, inside: Span) => this.add(content, cell, inside)
+        const alignsText = this.#settings.alignsTableText && !isInCell
+        const compose = (content: readonly Block[], cell: Column, inside: Span) => this.add(content, cell, inside, true)
         drawTable(block, column, span, compose, { alignsText, addsSpacing: this.#settings.addsSpacing })
       }
     }
@@ -135,6 +177,9 @@ class Composer {
       switch (inline.type) {
         case 'text':
           this.#pushText(inline, segments)
+          break
+        case 'field':
+          this.#pushText({ text: this.pageField(inline.field), style: inline.style }, segments)
           break
         case 'tab':
           this.#glyphs.push(TAB, 0)
@@ -178,7 +223,7 @@ class Composer {
     return this.#faceOf(font)
   }
 
-  #pushText({ text, style, link }: Extract<Inline, { type: 'text' }>, segments: Segment[]): void {
+  #pushText({ text, style, link }: Omit<Extract<Inline, { type: 'text' }>, 'type'>, segments: Segment[]): void {
     if (text === '') return
     const { size, spacing } = style
     const main = this.#mainFace(style)
@@ -196,7 +241,7 @@ class Composer {
         character = text.codePointAt(index) ?? character
         if (character > 0xffff) index++
       }
-      // A tab or a line end inside the text of a run is a space.
+      // A line end inside the text of a run is a space.
       if (character < SPACE) character = SPACE
       let face = main
       let code = main.codeOf(character)

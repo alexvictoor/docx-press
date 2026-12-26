@@ -154,15 +154,59 @@ export abstract class Column {
 
 const spaceAfter = ({ automaticAfter, after }: ParagraphStyle) => (automaticAfter ? AUTOMATIC_SPACE : after)
 
+/** A band, from the top of its stack. */
+export interface Piece {
+  readonly top: number
+  readonly band: Band
+}
+
+/** Bands without a page: the content of a cell, a header or a footer. */
+export class Stack extends Column {
+  readonly pieces: Piece[] = []
+  #height = 0
+
+  get room(): number {
+    return Infinity
+  }
+
+  get isEmpty(): boolean {
+    return false
+  }
+
+  add(band: Band): void {
+    const top = this.#height + this.gap
+    closeGap(band, this.gap)
+    this.gap = 0
+    this.pieces.push({ top, band })
+    this.#height = top + band.height
+  }
+
+  continueOnNextPage(): void {}
+
+  /** Returns its height. */
+  finish(): number {
+    this.startOther()
+    return this.#height + this.gap
+  }
+}
+
 export interface Page extends Drawing {
   readonly width: number
   readonly height: number
+}
+
+/** Where the text of a page starts and ends, from the top of the page. */
+export interface Edges {
+  readonly top: number
+  readonly bottom: number
 }
 
 /** Stacks bands down the pages, and opens a page when the current one is full. */
 export class Pages extends Column {
   readonly #pages: Page[] = []
   readonly #setup: PageSetup
+  readonly #edgesOf: (index: number) => Edges
+  #bottom = 0
   #page: Page
   #top = 0
   #isEmpty = true
@@ -171,14 +215,15 @@ export class Pages extends Column {
   #isHeldOnTop = false
   #keepsNext = false
 
-  constructor(setup: PageSetup, addsSpacing: boolean) {
+  constructor(setup: PageSetup, addsSpacing: boolean, edgesOf: (index: number) => Edges) {
     super(addsSpacing)
+    this.#edgesOf = edgesOf
     this.#setup = setup
     this.#page = this.#open()
   }
 
   get room(): number {
-    return this.#setup.height - this.#setup.bottom - this.#top - this.gap
+    return this.#bottom - this.#top - this.gap
   }
 
   get isEmpty(): boolean {
@@ -249,7 +294,9 @@ export class Pages extends Column {
   #open(): Page {
     this.#page = { width: this.#setup.width, height: this.#setup.height, runs: [], fills: [], images: [], links: [] }
     this.#pages.push(this.#page)
-    this.#top = this.#setup.top
+    const { top, bottom } = this.#edgesOf(this.#pages.length - 1)
+    this.#top = top
+    this.#bottom = bottom
     this.#isEmpty = true
     return this.#page
   }

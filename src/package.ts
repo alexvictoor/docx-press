@@ -69,9 +69,9 @@ export class Package {
     }
   }
 
-  /** The parts that change what the page shows, and that the engine does not read yet. */
-  unreadParts(): string[] {
-    return [...this.#entries.keys()].filter((name) => VISIBLE_PARTS.some((part) => name.startsWith(part)))
+  /** The parts that change what the page shows, except the known ones. */
+  unreadParts(known: ReadonlySet<string>): string[] {
+    return [...this.#entries.keys()].filter((name) => !known.has(name) && VISIBLE_PARTS.some((part) => name.startsWith(part)))
   }
 
   #readDirectory(): void {
