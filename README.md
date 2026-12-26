@@ -58,7 +58,10 @@ npm run build                         # writes dist
 npm run bench                         # Node, after a build. For a browser, serve this folder and open /bench/
 ```
 
-Try it in a browser: build, serve this folder (`python3 -m http.server`) and open `/try.html`.
+The demo page is in `demo/`: choose a docx and see its PDF in the viewer of PDF.js. `npm run build:demo` writes it to
+`site`, and `python3 -m http.server -d site` serves it. A push to `main` publishes it on GitHub Pages.
+
+For a bare page without that download: build, serve this folder (`python3 -m http.server`) and open `/try.html`.
 
 ## Layout
 

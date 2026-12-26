@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test/*.ts", "bench/*.ts", "build.ts"]
+  "include": ["src", "test/*.ts", "bench/*.ts", "demo/*.ts", "build.ts"]
 }

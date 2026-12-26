@@ -13,6 +13,7 @@ general PDF library, `krilla`, and not from the language: `src/pdf.ts` writes on
 | --- | --- | --- |
 | WOFF2, in a browser only | `brotli`, loaded when a page meets such a font | MIT, with a dictionary under Apache-2.0 |
 | build | `esbuild` | MIT |
+| demo page only | the PDF.js viewer, from its GitHub release, pinned by checksum | Apache-2.0 |
 | type check | `typescript`, `@types/node` | Apache-2.0, MIT |
 
 The platform gives the rest: `node:zlib` in Node, `CompressionStream` in browsers. Only friendly licences enter, and only

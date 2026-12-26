@@ -133,6 +133,8 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] renders in Node
 - [ ] keeps only the glyphs in use of a CFF font
 - [ ] renders in a browser, as an automated test (checked by hand with `try.html`)
+- [x] names the PDF of the demo page, and renders its sample without a warning
+- [ ] opens a docx in the demo page, as an automated test (checked by hand)
 - [ ] renders in a browser worker
 - [ ] renders 100 pages under a time budget
 - [ ] keeps the browser file under a size budget
