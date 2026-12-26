@@ -1,15 +1,10 @@
-import { BLACK, type Colour, colourOf, readShading } from './colours.ts'
+import { type Border, readBorder } from './borders.ts'
+import { type Colour, readShading } from './colours.ts'
 import { type Alignment, isSet, twips } from './properties.ts'
 import type { XmlReader } from './xml.ts'
 
 export type Side = 'top' | 'left' | 'bottom' | 'right'
 export type BorderSide = Side | 'insideH' | 'insideV'
-
-/** A line. One of no width hides the border it would inherit. */
-export interface Border {
-  readonly width: number
-  readonly colour: Colour
-}
 
 export type Borders = { [side in BorderSide]?: Border | undefined }
 /** In points. */
@@ -70,9 +65,10 @@ const SIDES: Readonly<Record<string, BorderSide>> = {
 /** Says nothing about the page, or repeats what the look of the table says. */
 const SILENT = new Set(['cnfStyle', 'tblCaption', 'tblDescription', 'hideMark', 'tblOverlap'])
 
+/** Reads `w:tblPr`, or the exceptions of a row in `w:tblPrEx`. */
 export function readTableProperties(reader: XmlReader): TableProperties {
   const properties: TableProperties = { borders: {}, margins: {} }
-  reader.children('tblPr', (name) => {
+  reader.children(reader.name, (name) => {
     if (name === 'tblStyle') properties.style = reader.attribute('w:val')
     else if (name === 'tblW') properties.width = readWidth(reader)
     else if (name === 'tblInd') properties.indent = twips(reader, 'w:w')
@@ -147,12 +143,7 @@ function readBorders(reader: XmlReader): Borders {
   reader.children(reader.name, (name) => {
     const side = SIDES[name]
     if (!side) return reader.skip()
-    const style = reader.attribute('w:val') ?? 'single'
-    const isHidden = style === 'nil' || style === 'none'
-    if (!isHidden && style !== 'single' && style !== 'thick') reader.warnAll([`border ${style}`])
-    // In eighths of a point.
-    const width = isHidden ? 0 : (reader.number('w:sz') ?? 4) / 8
-    borders[side] = { width, colour: colourOf(reader.attribute('w:color')) ?? BLACK }
+    borders[side] = readBorder(reader)
   })
   return borders
 }

@@ -36,14 +36,15 @@ export async function layOutCase({ body = '', parts, fonts: files = ['Liberation
 }
 
 /** The size of the page, then one line per run: where it starts, its size, its colour unless it is black, its font and
- * its text. Then the coloured rectangles and the images, from their top left corner. */
-const describePage = ({ width, height, runs, fills, images }: Page): string[] => [
+ * its text. Then the coloured rectangles, the images and the links, from their top left corner. */
+const describePage = ({ width, height, runs, fills, images, links }: Page): string[] => [
   `${decimal(width)} x ${decimal(height)}`,
   ...runs.map(
     (run) => `${decimal(run.x)},${decimal(run.baseline)} ${run.style.size}pt ${run.style.colour === '000000' ? '' : `${run.style.colour} `}${run.face.font.name} | ${run.text()}`,
   ),
   ...fills.map((fill) => `fill ${box(fill)} ${fill.colour}`),
   ...images.map((image) => `image ${box(image)} ${image.part}`),
+  ...links.map((link) => `link ${box(link)} ${link.address}`),
 ]
 
 const box = ({ x, y, width, height }: Box) => `${decimal(x)},${decimal(y)} ${decimal(width)} x ${decimal(height)}`

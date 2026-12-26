@@ -4,8 +4,9 @@ Renders docx to PDF in the browser and in Node. It is TypeScript only: no wasm, 
 
 **Status: early.** It renders:
 
-- text with its styles, fonts, bold, italic, size, colour, highlight and shading,
-- paragraphs with their alignment, indents, tabs, spacing and line spacing,
+- text with its styles, fonts, bold, italic, size, colour, highlight, shading,
+  superscript, subscript and links to web pages,
+- paragraphs with their alignment, indents, tabs, spacing, line spacing and borders,
 - numbered and bulleted lists,
 - tables with merged cells, borders, shading, table styles, header rows and rows cut across pages,
 - PNG and JPEG images.
@@ -47,12 +48,12 @@ From the command line, after a build: `node dist/cli.js in.docx out.pdf fonts/`.
 
 | Median, Apple silicon | Node | Chrome |
 | --- | --- | --- |
-| 1 page, first render with start-up | 9 ms | 4 ms |
-| 1 page, warm | 0.6 ms | 0.8 ms |
-| 99 pages of plain text, warm | 21 ms | 29 ms |
-| 89 pages of short styled runs, warm | 47 ms | 67 ms |
+| 1 page, first render with start-up | 10 ms | 5 ms |
+| 1 page, warm | 0.7 ms | 1.0 ms |
+| 99 pages of plain text, warm | 24 ms | 34 ms |
+| 89 pages of short styled runs, warm | 51 ms | 72 ms |
 
-A browser downloads 27 KB with gzip, and 59 KB more the first time it meets a WOFF2 font.
+A browser downloads 28 KB with gzip, and 59 KB more the first time it meets a WOFF2 font.
 
 ## Develop
 

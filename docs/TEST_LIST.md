@@ -33,7 +33,8 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] highlights and shades
 - [ ] underlines and strikes
 - [x] applies the spacing between characters
-- [ ] applies caps, small caps, super and subscript, position
+- [x] applies superscript and subscript
+- [ ] applies caps, small caps, position
 - [ ] hides `w:vanish` text
 
 ## 4. Styles
@@ -55,9 +56,11 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] adds spacing before and after, and collapses contextual spacing
 - [ ] compares line and paragraph spacing with Word
 - [x] applies line spacing: auto, exact, at least
-- [ ] honours keepNext, keepLines, pageBreakBefore, widowControl
+- [x] honours keepNext
+- [ ] keeps the rows of a table together through the keepNext of their text
+- [ ] honours keepLines, pageBreakBefore, widowControl
 - [x] shades paragraphs
-- [ ] draws paragraph borders
+- [x] draws paragraph borders, in one box for equal neighbours
 - [x] aligns on tab stops: left, centre, right, decimal
 - [ ] draws the leaders of tabs
 
@@ -100,7 +103,8 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [ ] draws the header and footer, per first, even and default type
 - [ ] computes PAGE and NUMPAGES
 - [ ] shows the cached result of any other field
-- [ ] links hyperlinks and bookmarks, and builds the PDF outline
+- [x] links to web and mail addresses
+- [ ] links to bookmarks, and builds the PDF outline
 
 ## 12. Notes and review
 - [ ] places footnotes at the bottom of their page, endnotes at the end

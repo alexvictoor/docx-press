@@ -169,3 +169,17 @@ test('stores an image once, with its mask, and draws it at each place', async ()
   assert.equal(text.match(/\/Subtype\/Image/g)?.length, 2)
   assert.match(firstPageOf(Buffer.from(pdf)), /^q 20 0 0 10 72 710 cm \/I0 Do Q\nq 20 0 0 10 92 710 cm \/I0 Do Q\nBT/)
 })
+
+test('writes a link over its text, with the brackets of its address escaped', async () => {
+  const file = docx('<w:p><w:hyperlink r:id="r1"><w:r><w:t>a</w:t></w:r></w:hyperlink></w:p>', {
+    'word/_rels/document.xml.rels':
+      '<Relationships><Relationship Id="r1" Target="https://example.com/é(1)" TargetMode="External"/></Relationships>',
+  })
+
+  const { pdf } = await (await createRenderer({ fonts: [await fixture('LiberationSerif-Regular.ttf')] })).render(file)
+
+  const text = Buffer.from(pdf).toString('latin1')
+  assert.ok(text.includes(
+    String.raw`/Annots[<</Type/Annot/Subtype/Link/Rect[72 708.926 76.438 720]/Border[0 0 0]/A<</S/URI/URI(https://example.com/%C3%A9\(1\))>>>>]`,
+  ))
+})

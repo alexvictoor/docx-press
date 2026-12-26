@@ -20,36 +20,51 @@ export interface PlacedImage extends Box {
   readonly part: string
 }
 
+export interface Link extends Box {
+  readonly address: string
+}
+
 /** What is drawn: the fills first, then the images, then the text. */
 export interface Drawing {
   readonly runs: Run[]
   readonly fills: Fill[]
   readonly images: PlacedImage[]
+  readonly links: Link[]
 }
 
 /** A strip as wide as its column that no page break may cut. Its own top is at 0 until it is placed. */
 export interface Band extends Drawing {
   readonly height: number
+  /** The fills that go on through the space above, from the band before. */
+  joined?: readonly Fill[]
 }
 
-export const emptyBand = (height: number): Band => ({ height, runs: [], fills: [], images: [] })
+export const emptyBand = (height: number): Band => ({ height, runs: [], fills: [], images: [], links: [] })
 
 /** Hides the noise of adding fractions, in points. */
 const TOLERANCE = 0.001
 const isSame = (a: number, b: number) => Math.abs(a - b) < TOLERANCE
 
-/** Extends the last fill when the new one goes on from it. Viewers show a pale line between two that only touch. */
+const LOOK_BACK = 8
+const isOver = (a: Box, b: Box) =>
+  a.x < b.x + b.width - TOLERANCE && b.x < a.x + a.width - TOLERANCE && a.y < b.y + b.height - TOLERANCE && b.y < a.y + a.height - TOLERANCE
+
+/** Extends one of the last fills when the new one goes on from it. Viewers show a pale line between two that only touch. */
 export function addFill(fills: Fill[], fill: Fill): void {
-  const last = fills.at(-1)
-  if (last?.colour === fill.colour) {
-    if (isSame(last.x, fill.x) && isSame(last.width, fill.width) && isSame(last.y + last.height, fill.y)) {
-      last.height += fill.height
-      return
-    }
-    if (isSame(last.y, fill.y) && isSame(last.height, fill.height) && isSame(last.x + last.width, fill.x)) {
-      last.width += fill.width
-      return
-    }
+  // The lines on both sides of a box take turns. A fill never moves behind one that it covers.
+  for (let index = fills.length - 1; index >= Math.max(0, fills.length - LOOK_BACK); index--) {
+    const last = fills[index]
+    if (!last) break
+    if (last.colour === fill.colour) {
+      if (isSame(last.x, fill.x) && isSame(last.width, fill.width) && isSame(last.y + last.height, fill.y)) {
+        last.height += fill.height
+        return
+      }
+      if (isSame(last.y, fill.y) && isSame(last.height, fill.height) && isSame(last.x + last.width, fill.x)) {
+        last.width += fill.width
+        return
+      }
+    } else if (isOver(last, fill)) break
   }
   fills.push(fill)
 }
@@ -67,6 +82,18 @@ export function place(band: Drawing, top: number, onto: Drawing): void {
   for (const image of band.images) {
     image.y += top
     onto.images.push(image)
+  }
+  for (const link of band.links) {
+    link.y += top
+    onto.links.push(link)
+  }
+}
+
+/** Fills the space above a band with what goes on through it. */
+export function closeGap({ joined = [] }: Band, gap: number): void {
+  for (const fill of joined) {
+    fill.y -= gap
+    fill.height += gap
   }
 }
 
@@ -134,11 +161,15 @@ export interface Page extends Drawing {
 
 /** Stacks bands down the pages, and opens a page when the current one is full. */
 export class Pages extends Column {
-  readonly pages: Page[] = []
+  readonly #pages: Page[] = []
   readonly #setup: PageSetup
   #page: Page
   #top = 0
   #isEmpty = true
+  /** The bands that wait for what follows them, and whether they stand at the top of the page. */
+  #held: { readonly band: Band; top: number; gap: number }[] = []
+  #isHeldOnTop = false
+  #keepsNext = false
 
   constructor(setup: PageSetup, addsSpacing: boolean) {
     super(addsSpacing)
@@ -156,27 +187,68 @@ export class Pages extends Column {
 
   /** A band taller than a page gets its own page. */
   add(band: Band): void {
-    if (band.height > this.room && !this.#isEmpty) this.continueOnNextPage()
+    while (band.height > this.room && !this.#isEmpty) this.continueOnNextPage()
+    if (this.#held.length === 0) this.#isHeldOnTop = this.#isEmpty
     this.#top += this.gap
+    this.#held.push({ band, top: this.#top, gap: this.gap })
     this.gap = 0
-    place(band, this.#top, this.#page)
     this.#top += band.height
     if (band.height > 0) this.#isEmpty = false
+    if (!this.#keepsNext) this.#release()
+  }
+
+  override startParagraph(style: ParagraphStyle): void {
+    super.startParagraph(style)
+    this.#keepsNext = style.keepsNext
+  }
+
+  override startOther(): void {
+    super.startOther()
+    this.#keepsNext = false
   }
 
   override breakPage(paragraph: ParagraphStyle, hasText: boolean): void {
     super.breakPage(paragraph, hasText)
+    this.#release()
     this.#open()
   }
 
+  /** What must stay with the text that follows moves too, unless it already starts the page. */
   continueOnNextPage(): void {
+    const [first] = this.#held
+    if (!first || this.#isHeldOnTop) {
+      this.#release()
+      this.#open()
+      this.gap = 0
+      return
+    }
+    const height = this.#top - first.top
     this.#open()
-    this.gap = 0
+    const shift = this.#top - first.top
+    for (const held of this.#held) held.top += shift
+    first.gap = 0
+    this.#top += height
+    this.#isEmpty = false
+    this.#isHeldOnTop = true
+  }
+
+  /** The pages, once nothing more follows. */
+  finish(): Page[] {
+    this.#release()
+    return this.#pages
+  }
+
+  #release(): void {
+    for (const { band, top, gap } of this.#held) {
+      closeGap(band, gap)
+      place(band, top, this.#page)
+    }
+    this.#held.length = 0
   }
 
   #open(): Page {
-    this.#page = { width: this.#setup.width, height: this.#setup.height, runs: [], fills: [], images: [] }
-    this.pages.push(this.#page)
+    this.#page = { width: this.#setup.width, height: this.#setup.height, runs: [], fills: [], images: [], links: [] }
+    this.#pages.push(this.#page)
     this.#top = this.#setup.top
     this.#isEmpty = true
     return this.#page

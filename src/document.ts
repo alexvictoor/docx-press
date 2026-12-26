@@ -5,7 +5,7 @@ import { type ImageFile, readImage } from './images.ts'
 import { type Label, Numbering } from './numbering.ts'
 import { Package } from './package.ts'
 import { type Alignment, type ParagraphProperties, inherit, readParagraphProperties, readRunProperties, twips } from './properties.ts'
-import { readRelationships } from './relationships.ts'
+import { readLinks, readRelationships } from './relationships.ts'
 import { type Settings, readSettings } from './settings.ts'
 import { type ParagraphStyle, Styles, type Surroundings, type TextStyle, isSameStyle } from './styles.ts'
 import { fromSymbolFont } from './symbols.ts'
@@ -36,9 +36,9 @@ export interface Paragraph {
 export type Block = Paragraph | Table
 
 export type Inline =
-  | { readonly type: 'text'; text: string; readonly style: TextStyle }
+  | { readonly type: 'text'; text: string; readonly style: TextStyle; readonly link?: string | undefined }
   | { readonly type: 'tab'; readonly style: TextStyle }
-  | { readonly type: 'image'; readonly picture: Picture }
+  | { readonly type: 'image'; readonly picture: Picture; readonly link?: string | undefined }
   | { readonly type: 'lineBreak' }
   | { readonly type: 'pageBreak' }
 
@@ -111,9 +111,11 @@ export async function openDocument(docx: Uint8Array, codec: Codec): Promise<Docx
   const reader = new XmlReader(await zip.read('word/document.xml'))
   reader.warnAll(styles.unsupportedDefaults())
   const document = new DocxDocument(readSettings(await zip.readOptional('word/settings.xml')))
-  const relationships = readRelationships(await zip.readOptional('word/_rels/document.xml.rels'))
+  const references = await zip.readOptional('word/_rels/document.xml.rels')
+  const relationships = readRelationships(references)
+  const links = readLinks(references)
   const pictures = new Set<string>()
-  readBody(reader, document, { styles, theme, numbering, relationships, pictures })
+  readBody(reader, document, { styles, theme, numbering, relationships, links, pictures })
   const notDrawn = await readImages(pictures, zip, codec, document.images)
   document.warnings = [
     ...[...reader.unsupported].sort().map((element) => `unsupported element: ${element}`),
@@ -148,6 +150,10 @@ interface Context {
   readonly theme: Theme
   readonly numbering: Numbering
   readonly relationships: ReadonlyMap<string, string>
+  /** The addresses that the text may link to. */
+  readonly links: ReadonlyMap<string, string>
+  /** The address that the text links to. */
+  readonly link?: string | undefined
   /** Collects the parts of the images in use. */
   readonly pictures: Set<string>
   /** What the table around the text sets. */
@@ -169,6 +175,14 @@ function readBody(reader: XmlReader, { page, blocks }: DocxDocument, context: Co
         page.right = twips(reader, 'w:right') ?? page.right
         page.top = twips(reader, 'w:top') ?? page.top
         page.bottom = twips(reader, 'w:bottom') ?? page.bottom
+        break
+      case 'cols':
+        if ((reader.number('w:num') ?? 1) > 1) reader.skip()
+        else reader.skipSilently()
+        break
+      case 'docGrid':
+        // Without a type, the grid moves nothing.
+        if ((reader.attribute('w:type') ?? 'default') !== 'default') reader.warn()
         break
       case 'document':
       case 'body':
@@ -205,10 +219,11 @@ function readParagraph(reader: XmlReader, context: Context): Paragraph {
   const { styles, theme, numbering, surroundings } = context
   let properties: ParagraphProperties = {}
   const inlines: Inline[] = []
-  reader.children('p', (name) => {
+  let link: string | undefined
+  const visit = (name: string) => {
     switch (name) {
       case 'r':
-        readRun(reader, context, properties, inlines)
+        readRun(reader, link === undefined ? context : { ...context, link }, properties, inlines)
         break
       case 'pPr':
         properties = readParagraphProperties(reader, theme)
@@ -223,7 +238,14 @@ function readParagraph(reader: XmlReader, context: Context): Paragraph {
       case 'sdt':
       case 'sdtContent':
         break
-      case 'hyperlink':
+      case 'hyperlink': {
+        const around = link
+        link = context.links.get(reader.attribute('r:id') ?? '')
+        if (link === undefined) reader.warn()
+        reader.children('hyperlink', visit)
+        link = around
+        break
+      }
       case 'fldSimple':
       case 'oMath':
       case 'oMathPara':
@@ -232,7 +254,8 @@ function readParagraph(reader: XmlReader, context: Context): Paragraph {
       default:
         reader.skip()
     }
-  })
+  }
+  reader.children('p', visit)
   reader.warnAll(styles.unsupportedInParagraph(properties))
   const { list, level } = styles.listOf(properties)
   const label = list === undefined ? undefined : numbering.next(list, level, styles.idOf(properties))
@@ -264,7 +287,7 @@ function labelInlines(
 
 function readRun(
   reader: XmlReader,
-  { styles, theme, relationships, pictures, surroundings }: Context,
+  { styles, theme, relationships, pictures, surroundings, link }: Context,
   paragraph: ParagraphProperties,
   inlines: Inline[],
 ): void {
@@ -275,14 +298,14 @@ function readRun(
       reader.warnAll(styles.unsupportedInRun(direct))
       style = styles.textStyle(paragraph, direct, surroundings)
     } else if (name === 't') {
-      pushText(inlines, reader.readText(), style)
+      pushText(inlines, reader.readText(), style, link)
     } else if (name === 'tab') {
       inlines.push({ type: 'tab', style })
     } else if (name === 'drawing') {
       const picture = readDrawing(reader, relationships)
       if (!picture) return
       pictures.add(picture.part)
-      inlines.push({ type: 'image', picture })
+      inlines.push({ type: 'image', picture, link })
     } else if (name === 'Fallback') {
       // The other form of content that was just read.
       reader.skipSilently()
@@ -295,10 +318,10 @@ function readRun(
 }
 
 /** Word splits a sentence into many runs of one style. They are laid out as one. */
-function pushText(inlines: Inline[], text: string, style: TextStyle): void {
+function pushText(inlines: Inline[], text: string, style: TextStyle, link: string | undefined): void {
   const last = inlines.at(-1)
-  if (last?.type === 'text' && isSameStyle(last.style, style)) last.text += text
-  else inlines.push({ type: 'text', text, style })
+  if (last?.type === 'text' && last.link === link && isSameStyle(last.style, style)) last.text += text
+  else inlines.push({ type: 'text', text, style, link })
 }
 
 const keyOf = (family: string | undefined, { bold, italic }: TextStyle) =>

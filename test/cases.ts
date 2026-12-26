@@ -498,8 +498,8 @@ const TABLES: readonly Case[] = [
     pages: one(
       serif('72,80.91', 'A'), serif('172,80.91', 'x'), serif('72,92.41', 'B'), serif('172,92.41', 'x'),
       serif('72,103.91', 'C'), serif('172,103.91', 'x'), serif('72,115.41', 'D'), serif('172,115.41', 'x'),
-      'fill 72,72 100 x 11.5 AA0000', 'fill 172,72 100 x 11.5 DD0000', 'fill 72,83.5 100 x 11.5 EE0000', 'fill 172,83.5 100 x 11.5 DD0000',
-      'fill 72,95 100 x 11.5 FF0000', 'fill 172,95 100 x 11.5 DD0000', 'fill 72,106.5 100 x 11.5 BB0000', 'fill 172,106.5 100 x 11.5 DD0000',
+      'fill 72,72 100 x 11.5 AA0000', 'fill 172,72 100 x 46 DD0000', 'fill 72,83.5 100 x 11.5 EE0000',
+      'fill 72,95 100 x 11.5 FF0000', 'fill 72,106.5 100 x 11.5 BB0000',
     ),
   },
   {
@@ -516,7 +516,127 @@ const TABLES: readonly Case[] = [
   },
 ]
 
+const LINKS = {
+  'word/_rels/document.xml.rels': `<Relationships>
+    <Relationship Id="r1" Target="https://example.com/a?b=1&amp;c=2" TargetMode="External"/>
+    <Relationship Id="r2" Target="javascript:alert(1)" TargetMode="External"/></Relationships>`,
+}
+const borders = (content: string) => `<w:pBdr>${content}</w:pBdr>`
+const edge = (side: string, size: number, space: number) => `<w:${side} w:val="single" w:sz="${size}" w:space="${space}" w:color="FF0000"/>`
+const BOX = borders(['top', 'left', 'bottom', 'right'].map((side) => edge(side, 8, 4)).join(''))
+const section = (more: string) => `<w:sectPr><w:pgSz w:w="4000" w:h="1400"/><w:pgMar w:left="200" w:right="200" w:top="400" w:bottom="400"/>${more}</w:sectPr>`
+
+/** What a page has beside its text: links, lines and the rules on where it may end. */
+const DETAILS: readonly Case[] = [
+  {
+    // Smaller characters that leave the height of the line as it is.
+    name: 'text above and below the line',
+    body: paragraph(run('a') + run('b', '<w:vertAlign w:val="superscript"/>') + run('c', '<w:vertAlign w:val="subscript"/>') + run('d', '<w:vertAlign w:val="baseline"/>')) + paragraph(run('e')),
+    pages: one(serif('72,80.91', 'a'), serif('76.44,77.58', 'b', '6.5pt'), serif('79.69,82.31', 'c', '6.5pt'), serif('82.57,80.91', 'd'), serif('72,92.41', 'e')),
+  },
+  {
+    name: 'a line under a paragraph, before the space that follows it',
+    body: paragraph(run('A'), `${borders(edge('bottom', 6, 1))}<w:spacing w:after="100"/>`) + paragraph(run('B')),
+    pages: one(serif('72,80.91', 'A'), serif('72,99.16', 'B'), 'fill 72,84.5 468 x 0.75 FF0000'),
+  },
+  {
+    name: 'a line under the last line only of a paragraph',
+    body: paragraph(run('aaaa') + '<w:r><w:br/></w:r>' + run('b'), borders(edge('bottom', 6, 1))),
+    pages: one(serif('72,80.91', 'aaaa'), serif('72,92.41', 'b'), 'fill 72,96 468 x 0.75 FF0000'),
+  },
+  {
+    // The lines at the sides stand outside the indents.
+    name: 'one box around two paragraphs with the same borders',
+    body: ['A', 'B'].map((text) => paragraph(run(text), `${BOX}<w:spacing w:after="100"/><w:ind w:left="200" w:right="200"/>`)).join('') + paragraph(run('C')),
+    pages: one(
+      serif('82,85.91', 'A'), serif('82,102.41', 'B'), serif('72,123.91', 'C'),
+      'fill 77,72 458 x 1 FF0000', 'fill 77,72 1 x 38 FF0000', 'fill 534,72 1 x 38 FF0000', 'fill 77,109 458 x 1 FF0000',
+    ),
+  },
+  {
+    name: 'a line between paragraphs with the same borders',
+    body: ['A', 'B'].map((text) => paragraph(run(text), borders(edge('between', 8, 2)))).join(''),
+    pages: one(serif('72,80.91', 'A'), serif('72,95.41', 'B'), 'fill 72,85.5 468 x 1 FF0000'),
+  },
+  {
+    name: 'a paragraph border in a style that is drawn as a plain line',
+    body: paragraph(run('A'), borders('<w:bottom w:val="double" w:sz="8" w:color="auto"/><w:top w:val="nil"/>')),
+    pages: one(serif('72,80.91', 'A'), 'fill 72,83.5 468 x 1 000000'),
+    warnings: ['unsupported element: border double'],
+  },
+  {
+    name: 'a heading on the page of the text it goes with',
+    body: spaced('a', 'w:after="0"') + paragraph(run('b'), '<w:keepNext/>') + paragraph(run('c')) + SMALL_PAGE,
+    pages: [['200 x 70', serif('10,28.91', 'a')], ['200 x 70', serif('10,28.91', 'b'), serif('10,40.41', 'c')]],
+  },
+  {
+    name: 'a heading on the page of the table it goes with, without the space above it',
+    body: paragraph(run('a')) + paragraph(run('b'), '<w:keepNext/><w:spacing w:before="40" w:after="60"/>') + table([2000], row(cell('c'), '<w:cantSplit/>')) + SMALL_PAGE,
+    parts: MODERN,
+    pages: [['200 x 70', serif('10,28.91', 'a')], ['200 x 70', serif('10,28.91', 'b'), serif('10,43.41', 'c')]],
+  },
+  {
+    name: 'headings that fill more than a page, without keeping them together',
+    body: ['a', 'b', 'c'].map((text) => paragraph(run(text), '<w:keepNext/>')).join('') + SMALL_PAGE,
+    pages: [['200 x 70', serif('10,28.91', 'a'), serif('10,40.41', 'b')], ['200 x 70', serif('10,28.91', 'c')]],
+  },
+  {
+    name: 'a heading before a page break, and one that ends the text',
+    body: paragraph(run('a'), '<w:keepNext/>') + paragraph('<w:r><w:br w:type="page"/></w:r>' + run('b'), '<w:keepNext/>') + SMALL_PAGE,
+    pages: [['200 x 70', serif('10,28.91', 'a')], ['200 x 70', serif('10,28.91', 'b')]],
+  },
+  {
+    name: 'a table that starts on the next page, without a line on the page before',
+    body: paragraph(run('a')) + paragraph(run('b')) + table([2000], row(cell('c')), `${FLUSH}<w:tblBorders>${border('top', 8)}</w:tblBorders>`) + SMALL_PAGE,
+    parts: MODERN,
+    pages: [['200 x 70', serif('10,28.91', 'a'), serif('10,40.41', 'b')], ['200 x 70', serif('10,29.91', 'c'), 'fill 10,20 100 x 1 000000']],
+  },
+  {
+    name: 'a section in one column, without a grid',
+    body: paragraph(run('a')) + section('<w:cols w:space="720"/><w:docGrid w:linePitch="360"/>'),
+    pages: [['200 x 70', serif('10,28.91', 'a')]],
+  },
+  {
+    name: 'a section in columns and on a grid, with warnings',
+    body: paragraph(run('a')) + section('<w:cols w:num="2"/><w:docGrid w:type="lines" w:linePitch="360"/>'),
+    pages: [['200 x 70', serif('10,28.91', 'a')]],
+    warnings: ['unsupported element: cols', 'unsupported element: docGrid'],
+  },
+  {
+    name: 'links on their text',
+    body: `<w:p>${run('a ')}<w:hyperlink r:id="r1">${run('b')}${run('c', '<w:b/>')}</w:hyperlink>${run('d')}</w:p>`,
+    parts: LINKS,
+    fonts: SERIF_FAMILY,
+    pages: one(
+      serif('72,80.91', 'a '), serif('78.94,80.91', 'b'), '83.94,80.91 10pt Liberation Serif Bold | c', serif('88.38,80.91', 'd'),
+      'link 78.94,72 9.44 x 11.07 https://example.com/a?b=1&c=2',
+    ),
+  },
+  {
+    name: 'a link that could run a program, as text',
+    body: `<w:p><w:hyperlink r:id="r2">${run('a')}</w:hyperlink><w:hyperlink w:anchor="x">${run('b')}</w:hyperlink></w:p>`,
+    parts: LINKS,
+    pages: one(serif('72,80.91', 'ab')),
+    warnings: ['unsupported element: hyperlink'],
+  },
+  {
+    name: 'a row with its own margins, borders and shading',
+    body: table([2000], row(cell('a')) + `<w:tr><w:tblPrEx><w:tblBorders>${border('top', 8)}</w:tblBorders><w:shd w:val="clear" w:fill="EEEEEE"/>
+      <w:tblCellMar><w:top w:w="100"/><w:left w:w="200"/></w:tblCellMar></w:tblPrEx>${cell('b')}</w:tr>` + row(cell('c'))),
+    parts: MODERN,
+    pages: one(serif('72,80.91', 'a'), serif('82,97.41', 'b'), serif('72,108.91', 'c'), 'fill 72,83.5 100 x 16.5 EEEEEE'),
+  },
+  {
+    name: 'a row with its own width, with a warning',
+    body: table([2000], `<w:tr><w:tblPrEx><w:tblW w:w="9000" w:type="dxa"/></w:tblPrEx>${cell('a')}</w:tr>`),
+    parts: MODERN,
+    pages: one(serif('72,80.91', 'a')),
+    warnings: ['unsupported element: tblPrEx'],
+  },
+]
+
 export const CASES: readonly Case[] = [
+  ...DETAILS,
   ...FORMATTING,
   ...LISTS,
   ...IMAGES,
@@ -1013,7 +1133,7 @@ export const CASES: readonly Case[] = [
   {
     name: 'warnings of styles',
     body: paragraph(run('a', '<w:rStyle w:val="C"/>'), '<w:pStyle w:val="Used"/>'),
-    parts: styles(`<w:docDefaults><w:pPrDefault><w:pPr><w:keepNext/></w:pPr></w:pPrDefault></w:docDefaults>
+    parts: styles(`<w:docDefaults><w:pPrDefault><w:pPr><w:keepLines/></w:pPr></w:pPrDefault></w:docDefaults>
       <w:latentStyles><w:lsdException/></w:latentStyles>
       <w:style w:type="paragraph" w:styleId="Used"><w:basedOn w:val="Base"/></w:style>
       <w:style w:type="paragraph" w:styleId="Base"><w:name w:val="x"/><w:pPr><w:textAlignment/></w:pPr></w:style>
@@ -1027,7 +1147,7 @@ export const CASES: readonly Case[] = [
     ],
     warnings: [
       'unsupported element: emboss',
-      'unsupported element: keepNext',
+      'unsupported element: keepLines',
       'unsupported element: textAlignment',
     ],
   },

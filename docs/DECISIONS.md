@@ -40,9 +40,15 @@ Word was not available to measure against. The rules come from ECMA-376 and from
 - Space above a paragraph is dropped at the top of a page, except after a page break that the text asks for.
 - The edge of a table lines up with the margin from Word 2013 on, and its text before.
 - **To check against Word:** the place of the baseline in a line of exact height (80 % from the top), the side on which
-  other line spacings add their space, and the height that a border takes in a row.
+  other line spacings add their space, the height that a border takes in a row, and the size (65 %) and the place (up a
+  third, down 14 %) of superscript and subscript.
+
+## Links lead to pages and messages only
+A docx is not trusted. A link is clickable when it starts with `http`, `https`, `mailto` or `tel`. Any other one, such as
+a file or a script, stays plain text with a warning.
 
 ## Close enough, on purpose
+- A paragraph with `keepNext` stays whole, and only the first line or row that follows must be on its page.
 - Characters of the Symbol and Wingdings fonts become the closest one that common fonts have. Those fonts are not free.
 - Every border is drawn as a plain line, with a warning for the other styles.
 - A floating image is drawn in its line, with a warning, so that it never hides text.

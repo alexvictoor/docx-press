@@ -2,8 +2,8 @@ import { type Colour, NO_FILL } from './colours.ts'
 import type { Block } from './document.ts'
 import { type Alignment, inherit, twips } from './properties.ts'
 import type { Styles, Surroundings } from './styles.ts'
+import type { Border } from './borders.ts'
 import {
-  type Border,
   type CellProperties,
   type Look,
   type Side,
@@ -69,7 +69,7 @@ export function readTable(reader: XmlReader, styles: Styles, readCell: ReadCell)
   let direct: TableProperties = { borders: {}, margins: {} }
   let style = styles.tableStyle(undefined)
   const grid: number[] = []
-  const rows: (Omit<Row, 'cells'> & { cells: OpenCell[] })[] = []
+  const rows: (Omit<Row, 'cells'> & { cells: OpenCell[]; borders: TableProperties['borders'] })[] = []
   let rowCount: number | undefined
   let table = complete({ borders: {}, margins: {} }, style.table)
   reader.children('tbl', (name) => {
@@ -83,8 +83,6 @@ export function readTable(reader: XmlReader, styles: Styles, readCell: ReadCell)
       grid.push(twips(reader, 'w:w') ?? 0)
     } else if (name === 'tr') {
       rows.push(readRow())
-    } else if (name === 'tblPrEx') {
-      reader.skip()
     } else if (!['tblGrid', 'sdt', 'sdtContent', 'ins'].includes(name)) {
       reader.skip()
     }
@@ -92,28 +90,33 @@ export function readTable(reader: XmlReader, styles: Styles, readCell: ReadCell)
 
   function readRow() {
     const index = rows.length
-    const look = table.look ?? NO_LOOK
+    // Those of the table, with the exceptions of the row.
+    let own = table
     const cells: OpenCell[] = []
     let column = 0
     let [height, isExact, canSplit, isHeader] = [0, false, true, false]
     reader.children('tr', (name) => {
-      if (name === 'trHeight') {
+      if (name === 'tblPrEx') {
+        const exceptions = readTableProperties(reader)
+        if (isPlacedApart(exceptions, table)) reader.warnAll(['tblPrEx'])
+        own = complete(exceptions, table)
+      } else if (name === 'trHeight') {
         height = twips(reader, 'w:val') ?? 0
         isExact = reader.attribute('w:hRule') === 'exact'
       } else if (name === 'cantSplit') canSplit = !reader.isOn()
       else if (name === 'tblHeader') isHeader = reader.isOn()
       else if (name === 'gridBefore') column = countOf(reader.number('w:val'), 0)
       else if (name === 'tc') {
-        const cell = readOpenCell(index, column, look)
+        const cell = readOpenCell(index, column, own)
         cells.push(cell)
         column += cell.span
       } else if (SILENT.has(name)) reader.skipSilently()
       else if (!['trPr', 'sdt', 'sdtContent'].includes(name)) reader.skip()
     })
-    return { cells, height, isExact, canSplit, isHeader }
+    return { cells, height, isExact, canSplit, isHeader, borders: own.borders }
   }
 
-  function readOpenCell(row: number, column: number, look: Look): OpenCell {
+  function readOpenCell(row: number, column: number, { look = NO_LOOK, shade, margins }: TableProperties): OpenCell {
     let own: CellProperties = { borders: {}, margins: {} }
     let span = 1
     let regions: [RegionName, Region][] = []
@@ -144,8 +147,8 @@ export function readTable(reader: XmlReader, styles: Styles, readCell: ReadCell)
       width: own.width,
       continues: own.merge === 'continue',
       alignment: from('alignment') ?? 'top',
-      shade: from('shade') ?? table.shade ?? NO_FILL,
-      margins: withoutGaps(own.margins, ...regions.map(([, { cell }]) => cell.margins), table.margins, DEFAULT_MARGINS),
+      shade: from('shade') ?? shade ?? NO_FILL,
+      margins: withoutGaps(own.margins, ...regions.map(([, { cell }]) => cell.margins), margins, DEFAULT_MARGINS),
       blocks,
       own,
       regions,
@@ -164,7 +167,7 @@ export function readTable(reader: XmlReader, styles: Styles, readCell: ReadCell)
     isFixed: table.isFixed ?? false,
     indent: table.indent ?? 0,
     alignment: table.alignment ?? 'left',
-    rows: rows.map((row, index) => ({
+    rows: rows.map(({ borders: around, ...row }, index) => ({
       ...row,
       cells: row.cells.map(({ own, regions, ...cell }) => {
         const isEdge: Record<Side, boolean> = {
@@ -176,13 +179,19 @@ export function readTable(reader: XmlReader, styles: Styles, readCell: ReadCell)
         const border = (side: Side) =>
           own.borders[side] ??
           regions.map(([name, region]) => borderOf(name, region.cell.borders, side, isEdge[side])).find(Boolean) ??
-          borderOf('table', table.borders, side, isEdge[side])
+          borderOf('table', around, side, isEdge[side])
         const borders = { top: border('top'), left: border('left'), bottom: border('bottom'), right: border('right') }
         return { ...cell, borders }
       }),
     })),
   }
 }
+
+/** Whether a row asks for a place of its own, which is not supported. */
+const isPlacedApart = (row: TableProperties, table: TableProperties) =>
+  (row.width !== undefined && (row.width.unit !== table.width?.unit || row.width.value !== table.width.value)) ||
+  (row.indent !== undefined && row.indent !== (table.indent ?? 0)) ||
+  (row.alignment !== undefined && row.alignment !== (table.alignment ?? 'left'))
 
 /** The first margin that is set, side by side. */
 function withoutGaps(...margins: readonly CellProperties['margins'][]): Record<Side, number> {

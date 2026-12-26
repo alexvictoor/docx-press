@@ -1,7 +1,7 @@
 import { NO_FILL } from './colours.ts'
-import { type Band, Column, type Fill, addFill, emptyBand, place } from './columns.ts'
+import { type Band, Column, type Fill, addFill, closeGap, emptyBand, place } from './columns.ts'
 import type { Block } from './document.ts'
-import type { Border } from './table-properties.ts'
+import type { Border } from './borders.ts'
 import type { Cell, Row, Table } from './tables.ts'
 
 /** The horizontal space of a column. */
@@ -46,6 +46,7 @@ class CellColumn extends Column {
 
   add(band: Band): void {
     const top = this.#height + this.gap
+    closeGap(band, this.gap)
     this.gap = 0
     this.pieces.push({ top, band })
     this.#height = top + band.height
@@ -144,19 +145,21 @@ class TableDrawing {
       let { height, contents } = layouts[index] ?? { height: 0, contents: [] }
       // Whether the row already has all the height that a page can give.
       let isFresh = column.isEmpty
+      let isStarted = index > 0
       const turnPage = () => {
-        column.add(this.#bottomEdge(index, 0))
+        if (isStarted) column.add(this.#bottomEdge(index, 0))
         column.continueOnNextPage()
+        isFresh = column.isEmpty
         // A header that leaves no space for the text would repeat for ever.
         if (index >= headerCount && headerHeight < column.room / 2) {
           for (const [at, header] of this.#layOut(headerCount).entries()) column.add(this.#paint(at, header))
         }
-        isFresh = true
       }
       while (height > column.room + TOLERANCE) {
         const cut = row.canSplit || isFresh ? split(contents, column.room, isFresh) : undefined
         if (cut) {
           column.add(this.#paint(index, { height: Math.min(cut.height, column.room), contents: cut.head }))
+          isStarted = true
           contents = cut.tail
           height = heightOf(contents)
           turnPage()

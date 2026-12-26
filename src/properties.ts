@@ -1,3 +1,4 @@
+import { type ParagraphBorders, readParagraphBorders } from './borders.ts'
 import { BLACK, type Colour, colourOf, readHighlight, readShading } from './colours.ts'
 import { type Theme, themeFamily } from './theme.ts'
 import type { XmlReader } from './xml.ts'
@@ -16,7 +17,11 @@ export interface RunProperties {
   shade?: Colour | undefined
   /** Added after each character, in points. */
   spacing?: number | undefined
+  position?: Position | undefined
 }
+
+/** Above the line of text, below it or on it. */
+export type Position = 'above' | 'below' | 'on'
 
 export type LineRule = 'auto' | 'exact' | 'atLeast'
 
@@ -44,6 +49,9 @@ export interface ParagraphProperties {
   /** Whether paragraphs of the same style touch each other. */
   contextual?: boolean | undefined
   shade?: Colour | undefined
+  borders?: ParagraphBorders | undefined
+  /** Whether it stays on the page of what follows. */
+  keepsNext?: boolean | undefined
   tabs?: readonly TabStop[] | undefined
   /** The numbering and the level of a list item. */
   list?: number | undefined
@@ -66,6 +74,8 @@ export function inherit<T extends RunProperties | ParagraphProperties>(propertie
   return properties
 }
 
+const POSITIONS: Readonly<Record<string, Position>> = { superscript: 'above', subscript: 'below', baseline: 'on' }
+
 export function readRunProperties(reader: XmlReader, theme: Theme): RunProperties {
   const properties: RunProperties = {}
   reader.children('rPr', (name) => {
@@ -78,6 +88,7 @@ export function readRunProperties(reader: XmlReader, theme: Theme): RunPropertie
     else if (name === 'highlight') properties.highlight = readHighlight(reader)
     else if (name === 'shd') properties.shade = readShading(reader)
     else if (name === 'spacing') properties.spacing = twips(reader, 'w:val')
+    else if (name === 'vertAlign') properties.position = POSITIONS[reader.attribute('w:val') ?? '']
     else reader.skip()
   })
   return properties
@@ -92,6 +103,8 @@ export function readParagraphProperties(reader: XmlReader, theme: Theme): Paragr
     else if (name === 'ind') readIndents(reader, properties)
     else if (name === 'contextualSpacing') properties.contextual = reader.isOn()
     else if (name === 'shd') properties.shade = readShading(reader)
+    else if (name === 'pBdr') properties.borders = readParagraphBorders(reader)
+    else if (name === 'keepNext') properties.keepsNext = reader.isOn()
     else if (name === 'tab') properties.tabs = [...(properties.tabs ?? []), ...readTabStop(reader)]
     else if (name === 'numId') properties.list = reader.number('w:val')
     else if (name === 'ilvl') properties.level = reader.number('w:val')

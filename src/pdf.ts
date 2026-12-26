@@ -36,10 +36,10 @@ export async function writePdf({ pages, faces, images }: Layout, codec: Codec): 
   const imageObjects = objectsOf(used, images, firstImage)
   const objects = used.length > 0 ? `/XObject<<${used.map((part) => `${imageNames.get(part)} ${imageObjects.ids.get(part)} 0 R`).join('')}>>` : ''
   file.object(RESOURCES, `<</Font<<${fonts.join('')}>>${objects}>>`)
-  for (const [index, { width, height }] of pages.entries()) {
+  for (const [index, { width, height, links }] of pages.entries()) {
     const id = pageObject(index)
     const box = `[0 0 ${decimal(width)} ${decimal(height)}]`
-    file.object(id, `<</Type/Page/Parent ${PAGES} 0 R/MediaBox${box}/Resources ${RESOURCES} 0 R/Contents ${id + 1} 0 R>>`)
+    file.object(id, `<</Type/Page/Parent ${PAGES} 0 R/MediaBox${box}/Resources ${RESOURCES} 0 R/Contents ${id + 1} 0 R${linksOf(links, height)}>>`)
     file.stream(id + 1, '', (await contents[index]) ?? new Uint8Array())
   }
   for (const objects of fontObjects) for (const { id, entries, data } of await objects) {
@@ -48,6 +48,16 @@ export async function writePdf({ pages, faces, images }: Layout, codec: Codec): 
   }
   for (const { id, entries, data, filter } of imageObjects.objects) file.stream(id, entries, data, filter)
   return file.finish()
+}
+
+function linksOf(links: Page['links'], height: number): string {
+  if (links.length === 0) return ''
+  const entries = links.map(({ x, y, width, height: tall, address }) => {
+    const box = [x, height - y - tall, x + width, height - y].map(decimal).join(' ')
+    // The address is a URL, which has no character beyond ASCII.
+    return `<</Type/Annot/Subtype/Link/Rect[${box}]/Border[0 0 0]/A<</S/URI/URI(${address.replace(/[\\()]/g, '\\$&')})>>>>`
+  })
+  return `/Annots[${entries.join('')}]`
 }
 
 interface ImageObject {

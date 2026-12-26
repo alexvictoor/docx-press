@@ -1,3 +1,4 @@
+import { NO_BORDERS, type ParagraphBorders } from './borders.ts'
 import { BLACK, type Colour, NO_FILL } from './colours.ts'
 import {
   type Alignment,
@@ -16,7 +17,12 @@ import { XmlReader } from './xml.ts'
 
 export interface TextStyle {
   readonly family: string | undefined
+  /** Of the characters as they are drawn. */
   readonly size: number
+  /** The size that gives the line its height. */
+  readonly lineSize: number
+  /** How far the text stands above the line, in points. */
+  readonly rise: number
   readonly bold: boolean
   readonly italic: boolean
   readonly colour: Colour
@@ -29,6 +35,8 @@ export interface TextStyle {
 export const isSameStyle = (a: TextStyle, b: TextStyle) =>
   a.family === b.family &&
   a.size === b.size &&
+  a.lineSize === b.lineSize &&
+  a.rise === b.rise &&
   a.bold === b.bold &&
   a.italic === b.italic &&
   a.colour === b.colour &&
@@ -51,6 +59,8 @@ export interface ParagraphStyle {
   readonly lineRule: LineRule
   readonly contextual: boolean
   readonly shade: Colour
+  readonly borders: ParagraphBorders
+  readonly keepsNext: boolean
   /** By position. */
   readonly tabs: readonly TabStop[]
 }
@@ -75,6 +85,10 @@ interface Style {
 
 /** The size Word uses when no style sets one. */
 const DEFAULT_SIZE = 10
+
+/** The size of text above or below the line, and how far it moves, as shares of the size it would have. */
+const SMALL = 0.65
+const RISE = { above: 1 / 3, below: -0.14 }
 
 const emptyStyle = (): Style => ({ run: {}, paragraph: {}, overList: {}, table: emptyTableStyle(), unsupported: new Set() })
 
@@ -146,6 +160,8 @@ export class Styles {
       lineRule,
       contextual: all.contextual ?? false,
       shade: all.shade ?? NO_FILL,
+      borders: all.borders ?? NO_BORDERS,
+      keepsNext: all.keepsNext ?? false,
       tabs: all.tabs ? stopsOf(all.tabs) : [],
     }
   }
@@ -158,9 +174,13 @@ export class Styles {
       direct[key] ?? character[key] ?? block[key] ?? tableRun[key] ?? base[key]
     const toggle = (key: 'bold' | 'italic') =>
       direct[key] ?? toggled(block[key], character[key]) ?? tableRun[key] ?? base[key] ?? false
+    const lineSize = first('size') ?? DEFAULT_SIZE
+    const position = first('position') ?? 'on'
     return {
       family: first('family'),
-      size: first('size') ?? DEFAULT_SIZE,
+      size: position === 'on' ? lineSize : lineSize * SMALL,
+      lineSize,
+      rise: position === 'on' ? 0 : lineSize * RISE[position],
       bold: toggle('bold'),
       italic: toggle('italic'),
       colour: first('colour') ?? BLACK,
