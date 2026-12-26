@@ -2,7 +2,7 @@ import type { Codec } from './codec.ts'
 import { invalidXml, notADocx } from './errors.ts'
 
 /** Parts of `word/` that change what the page shows. Their names may carry a number. */
-const VISIBLE_PARTS = ['word/endnotes', 'word/footer', 'word/footnotes', 'word/header', 'word/numbering']
+const VISIBLE_PARTS = ['word/endnotes', 'word/footer', 'word/footnotes', 'word/header']
 
 const END_OF_DIRECTORY = 0x06054b50
 const DIRECTORY_ENTRY = 0x02014b50

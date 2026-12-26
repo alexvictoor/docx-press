@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { openDocument } from '../src/document.ts'
 import { readFont } from '../src/font.ts'
 import { FontSet, describeRequest } from '../src/fonts.ts'
-import { type Page, layOut } from '../src/layout.ts'
+import { type Box, type Page, layOut } from '../src/layout.ts'
 import { codec } from '../src/node-codec.ts'
 import { CASES, type Case } from './cases.ts'
 import { docx } from './docx.ts'
@@ -35,12 +35,17 @@ export async function layOutCase({ body = '', parts, fonts: files = ['Liberation
   return { pages: pages.map(describePage), warnings, needs }
 }
 
-/** The size of the page, then one line per run: where it starts, its size, its font and its text. */
-const describePage = ({ width, height, runs }: Page): string[] => [
+/** The size of the page, then one line per run: where it starts, its size, its colour unless it is black, its font and
+ * its text. Then the coloured rectangles and the images, from their top left corner. */
+const describePage = ({ width, height, runs, fills, images }: Page): string[] => [
   `${decimal(width)} x ${decimal(height)}`,
   ...runs.map(
-    (run) => `${decimal(run.x)},${decimal(run.baseline)} ${run.size}pt ${run.face.font.name} | ${run.text()}`,
+    (run) => `${decimal(run.x)},${decimal(run.baseline)} ${run.style.size}pt ${run.style.colour === '000000' ? '' : `${run.style.colour} `}${run.face.font.name} | ${run.text()}`,
   ),
+  ...fills.map((fill) => `fill ${box(fill)} ${fill.colour}`),
+  ...images.map((image) => `image ${box(image)} ${image.part}`),
 ]
+
+const box = ({ x, y, width, height }: Box) => `${decimal(x)},${decimal(y)} ${decimal(width)} x ${decimal(height)}`
 
 const decimal = (value: number) => Number(value.toFixed(2))

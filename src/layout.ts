@@ -1,124 +1,61 @@
-import type { DocxDocument, PageSetup, Paragraph } from './document.ts'
+import { NO_FILL } from './colours.ts'
+import { type Band, type Column, type Page, Pages, emptyBand } from './columns.ts'
+import type { Picture } from './drawings.ts'
+import type { ImageFile } from './images.ts'
+import type { Block, DocxDocument, Paragraph } from './document.ts'
 import { noFont } from './errors.ts'
+import { Face, Glyphs, Run } from './faces.ts'
 import type { Font } from './font.ts'
 import { type FontSet, describeRequest } from './fonts.ts'
-import type { TextStyle } from './styles.ts'
+import type { Settings } from './settings.ts'
+import type { ParagraphStyle, TextStyle } from './styles.ts'
+import { type Span, drawTable } from './table-layout.ts'
+
+export type { Box, Page } from './columns.ts'
+export type { Face, Run } from './faces.ts'
 
 /** Lengths are in points, from the top left corner of the page. */
 export interface Layout {
   readonly pages: readonly Page[]
   readonly faces: readonly Face[]
+  readonly images: ReadonlyMap<string, ImageFile>
   readonly warnings: readonly string[]
 }
 
-export interface Page {
-  readonly width: number
-  readonly height: number
-  readonly runs: Run[]
-}
-
-const ABSENT = 0xffff
 const SPACE = 32
+const TAB = 9
+/** Stands for an image among the glyphs. */
+const OBJECT = 0xfffc
+/** Hides the noise of adding fractions, in points. */
+const TOLERANCE = 0.001
+/** How much of a line of a fixed height stands above the baseline. */
+const ABOVE_BASELINE = 0.8
 
-/** A font as one document uses it. Characters get short codes, in the order of their first use. */
-export class Face {
-  readonly font: Font
-  /** By code. Code 0 is the mark of a missing glyph. A CFF font sets its own codes. */
-  readonly glyphs: number[] = [0]
-  readonly characters: number[] = [0]
-  /** By code, in fractions of an em. */
-  readonly advances: number[]
-  readonly #codes = new Uint16Array(0x10000)
-  readonly #astral = new Map<number, number>()
-
-  constructor(font: Font) {
-    this.font = font
-    this.advances = [font.advanceOf(0) / font.unitsPerEm]
-  }
-
-  /** Returns 0 when the font does not have the character. */
-  codeOf(character: number): number {
-    const known = character < 0x10000 ? this.#codes[character] : this.#astral.get(character)
-    if (known) return known === ABSENT ? 0 : known
-    const glyph = this.font.glyphOf(character)
-    const code = glyph === 0 ? ABSENT : this.font.isCff ? this.font.cidOf(glyph) : this.glyphs.length
-    if (character < 0x10000) this.#codes[character] = code
-    else this.#astral.set(character, code)
-    if (code === ABSENT) return 0
-    this.glyphs[code] = glyph
-    this.characters[code] ??= character
-    this.advances[code] = this.font.advanceOf(glyph) / this.font.unitsPerEm
-    return code
-  }
-}
-
-/** The glyphs of a document, in columns: there are too many for one object each. */
-class Glyphs {
-  codes = new Uint16Array(4096)
-  characters = new Uint32Array(4096)
-  /** In points. */
-  widths = new Float64Array(4096)
-  length = 0
-
-  reserve(count: number): void {
-    const needed = this.length + count
-    if (needed <= this.codes.length) return
-    const size = Math.max(needed, this.codes.length * 2)
-    this.codes = grown(this.codes, new Uint16Array(size))
-    this.characters = grown(this.characters, new Uint32Array(size))
-    this.widths = grown(this.widths, new Float64Array(size))
-  }
-}
-
-function grown<T extends Uint16Array | Uint32Array | Float64Array>(from: T, to: T): T {
-  to.set(from)
-  return to
-}
-
-/** Text drawn from one point, in one face and one size. */
-export class Run {
-  readonly x: number
-  readonly baseline: number
-  readonly face: Face
-  readonly size: number
-  readonly from: number
-  readonly to: number
-  readonly #glyphs: Glyphs
-
-  constructor(glyphs: Glyphs, segment: Segment, from: number, to: number, x: number, baseline: number) {
-    this.#glyphs = glyphs
-    this.face = segment.face
-    this.size = segment.size
-    this.from = from
-    this.to = to
-    this.x = x
-    this.baseline = baseline
-  }
-
-  get codes(): Uint16Array {
-    return this.#glyphs.codes
-  }
-
-  text(): string {
-    return Array.from(this.#glyphs.characters.subarray(this.from, this.to), (c) => String.fromCodePoint(c)).join('')
-  }
-
-  width(): number {
-    return this.#glyphs.widths.subarray(this.from, this.to).reduce((sum, width) => sum + width, 0)
-  }
-}
-
-/** Glyphs that follow each other in one face and one style. */
+/** Glyphs that follow each other in one face and one style, one tab or one image. */
 interface Segment {
   readonly face: Face
-  readonly size: number
+  readonly style: TextStyle
   readonly to: number
+  readonly isTab?: boolean
+  readonly picture?: Picture
+}
+
+interface Line {
+  readonly from: number
+  readonly to: number
+  /** From the left edge of the column. */
+  readonly indent: number
+  /** The width that text may take. */
+  readonly limit: number
 }
 
 export function layOut(document: DocxDocument, fonts: FontSet): Layout {
-  if (fonts.isEmpty && document.paragraphs.length > 0) throw noFont()
-  const flow = new Flow(document.page, fonts)
-  for (const paragraph of document.paragraphs) flow.add(paragraph)
+  if (fonts.isEmpty && document.blocks.length > 0) throw noFont()
+  const { page, settings } = document
+  const pages = new Pages(page, settings.addsSpacing)
+  const composer = new Composer(fonts, document)
+  const span = { left: page.left, width: page.width - page.left - page.right }
+  composer.add(document.blocks, pages, span)
   const replaced = document.fontsInUse().flatMap(({ family, bold, italic }) => {
     // A document that names no family gets the default font, which is not a replacement.
     if (family === undefined) return []
@@ -126,59 +63,93 @@ export function layOut(document: DocxDocument, fonts: FontSet): Layout {
     const used = fonts.replacement(request)
     return used === undefined ? [] : [`font replaced: ${describeRequest(request)} by ${used}`]
   })
-  const missing = [...flow.missing].sort((a, b) => a - b).map((c) => String.fromCodePoint(c))
+  const missing = [...composer.missing].sort((a, b) => a - b).map((c) => String.fromCodePoint(c))
   return {
-    pages: flow.pages,
-    faces: flow.faces,
+    pages: pages.pages,
+    faces: composer.faces,
+    images: document.images,
     warnings: [
       ...document.warnings,
-      ...replaced,
+      ...new Set(replaced),
       ...(missing.length > 0 ? [`characters missing from the font: ${missing.join('')}`] : []),
     ],
   }
 }
 
-/** Stacks lines down the pages, and opens a page when the current one is full. */
-class Flow {
-  readonly pages: Page[] = []
+/** Turns paragraphs into lines, and tables into rows. */
+class Composer {
   readonly missing = new Set<number>()
-  readonly #setup: PageSetup
   readonly #fonts: FontSet
+  readonly #settings: Settings
+  readonly #images: ReadonlyMap<string, ImageFile>
   readonly #faces = new Map<Font, Face>()
   readonly #glyphs = new Glyphs()
-  readonly #width: number
-  #page: Page
-  #top: number
 
-  constructor(setup: PageSetup, fonts: FontSet) {
-    this.#setup = setup
+  constructor(fonts: FontSet, { settings, images }: DocxDocument) {
     this.#fonts = fonts
-    this.#width = setup.width - setup.left - setup.right
-    this.#top = setup.top
-    this.#page = this.#breakPage()
+    this.#images = images
+    this.#settings = settings
   }
 
   get faces(): Face[] {
     return [...this.#faces.values()]
   }
 
-  add(paragraph: Paragraph): void {
-    let segments: Segment[] = []
-    let from = this.#glyphs.length
-    const flush = () => {
-      this.#drawLines(paragraph, segments, from)
-      segments = []
-      from = this.#glyphs.length
-    }
-    for (const inline of paragraph.inlines) {
-      if (inline.type === 'text') {
-        this.#pushText(inline.text, inline.style, segments)
+  add(blocks: readonly Block[], column: Column, span: Span): void {
+    for (const block of blocks) {
+      if (block.type === 'paragraph') {
+        this.#addParagraph(block, column, span)
       } else {
-        flush()
-        if (inline.type === 'pageBreak') this.#breakPage()
+        const alignsText = this.#settings.alignsTableText && column instanceof Pages
+        const compose = (content: readonly Block[], cell: Column, inside: Span) => this.add(content, cell, inside)
+        drawTable(block, column, span, compose, { alignsText, addsSpacing: this.#settings.addsSpacing })
       }
     }
+  }
+
+  #addParagraph(paragraph: Paragraph, column: Column, span: Span): void {
+    const { style } = paragraph
+    column.startParagraph(style)
+    let segments: Segment[] = []
+    let from = this.#glyphs.length
+    let isFirst = true
+    const flush = () => {
+      this.#breakLines(paragraph, segments, from, column, span, isFirst)
+      segments = []
+      from = this.#glyphs.length
+      isFirst = false
+    }
+    let isEmpty = true
+    for (const inline of paragraph.inlines) {
+      switch (inline.type) {
+        case 'text':
+          this.#pushText(inline.text, inline.style, segments)
+          break
+        case 'tab':
+          this.#glyphs.push(TAB, 0)
+          segments.push({ face: this.#mainFace(inline.style), style: inline.style, to: this.#glyphs.length, isTab: true })
+          break
+        case 'image': {
+          const { picture } = inline
+          const { mark } = paragraph
+          this.#glyphs.push(OBJECT, picture.width)
+          segments.push({ face: this.#mainFace(mark), style: mark, to: this.#glyphs.length, picture })
+          break
+        }
+        case 'lineBreak':
+          flush()
+          break
+        case 'pageBreak': {
+          const hasText = !isEmpty
+          flush()
+          column.breakPage(style, hasText)
+          break
+        }
+      }
+      isEmpty = false
+    }
     flush()
+    column.endParagraph(style)
   }
 
   #faceOf(font: Font): Face {
@@ -198,7 +169,7 @@ class Flow {
 
   #pushText(text: string, style: TextStyle, segments: Segment[]): void {
     if (text === '') return
-    const { size } = style
+    const { size, spacing } = style
     const main = this.#mainFace(style)
     const glyphs = this.#glyphs
     glyphs.reserve(text.length)
@@ -214,6 +185,8 @@ class Flow {
         character = text.codePointAt(index) ?? character
         if (character > 0xffff) index++
       }
+      // A tab or a line end inside the text of a run is a space.
+      if (character < SPACE) character = SPACE
       let face = main
       let code = main.codeOf(character)
       if (code === 0) {
@@ -227,55 +200,117 @@ class Flow {
         }
       }
       if (face !== current) {
-        if (at > start) segments.push({ face: current, size, to: at })
+        if (at > start) segments.push({ face: current, style, to: at })
         current = face
         advances = face.advances
       }
       codes[at] = code
       characters[at] = character
-      widths[at] = (advances[code] ?? 0) * size
+      widths[at] = (advances[code] ?? 0) * size + spacing
       at++
     }
-    segments.push({ face: current, size, to: at })
+    segments.push({ face: current, style, to: at })
     glyphs.length = at
   }
 
   /** Fills each line with as many words as fit, and lets trailing spaces overflow. A paragraph without a
    * glyph is one empty line. */
-  #drawLines(paragraph: Paragraph, segments: readonly Segment[], from: number): void {
+  #breakLines(
+    paragraph: Paragraph,
+    segments: readonly Segment[],
+    from: number,
+    column: Column,
+    span: Span,
+    isFirst: boolean,
+  ): void {
     const { widths, characters, length: to } = this.#glyphs
-    const limit = this.#width
+    const { style, labelAlignment } = paragraph
+    let indent = style.left + (isFirst ? style.firstLine : 0)
+    if (isFirst && labelAlignment !== 'left') {
+      const label = this.#glyphs.width(from, segments[0]?.to ?? from)
+      indent -= labelAlignment === 'right' ? label : label / 2
+    }
+    let limit = span.width - style.right - indent
     let segment = 0
     let lineStart = from
     let wordStart = from
     let used = 0
     let word = 0
+    const endLine = (end: number) => {
+      segment = this.#addLine(paragraph, segments, segment, { from: lineStart, to: end, indent, limit }, column, span)
+      lineStart = end
+      indent = style.left
+      limit = span.width - style.right - indent
+    }
     for (let index = from; index < to; index++) {
+      const character = characters[index]
+      if (character === TAB || character === OBJECT) {
+        const isTab = character === TAB
+        used += word
+        word = 0
+        let width = isTab ? this.#tabWidthAt(style, indent + used, index, to) : (widths[index] ?? 0)
+        if (used + width > limit + TOLERANCE && index > lineStart) {
+          endLine(index)
+          used = 0
+          if (isTab) width = this.#tabWidthAt(style, indent, index, to)
+        }
+        widths[index] = width
+        used += width
+        wordStart = index + 1
+        continue
+      }
       const width = widths[index] ?? 0
       word += width
-      if (characters[index] === SPACE) {
+      if (character === SPACE) {
         used += word
         word = 0
         wordStart = index + 1
         continue
       }
-      if (used + word > limit && wordStart > lineStart) {
-        segment = this.#drawLine(paragraph, segments, segment, lineStart, wordStart)
-        lineStart = wordStart
+      if (used + word > limit + TOLERANCE && wordStart > lineStart) {
+        endLine(wordStart)
         used = 0
       }
-      if (word > limit && index > lineStart) {
-        segment = this.#drawLine(paragraph, segments, segment, lineStart, index)
-        lineStart = index
+      if (word > limit + TOLERANCE && index > lineStart) {
+        endLine(index)
         wordStart = index
         word = width
       }
     }
-    this.#drawLine(paragraph, segments, segment, lineStart, to)
+    endLine(to)
+  }
+
+  /** The width of a tab that starts at this distance from the left edge of the column. */
+  #tabWidthAt({ tabs, left }: ParagraphStyle, position: number, index: number, to: number): number {
+    const isAhead = (at: number) => at > position + TOLERANCE
+    const stop = tabs.find(({ at }) => isAhead(at))
+    // The left indent is a stop for the text of a hanging first line.
+    if (isAhead(left) && (!stop || stop.at > left)) return left - position
+    const { tabWidth } = this.#settings
+    if (!stop) return (Math.floor((position + TOLERANCE) / tabWidth) + 1) * tabWidth - position
+    const room = stop.at - position
+    if (stop.kind === 'left') return room
+    const width = this.#widthAfterTab(index + 1, to, stop.kind === 'decimal')
+    return Math.max(0, room - (stop.kind === 'centre' ? width / 2 : width))
+  }
+
+  /** The width of the text up to the next tab or, on demand, up to its decimal separator. */
+  #widthAfterTab(from: number, to: number, isDecimal: boolean): number {
+    const { characters } = this.#glyphs
+    let end = from
+    while (end < to && characters[end] !== TAB && !(isDecimal && (characters[end] === 46 || characters[end] === 44))) end++
+    return this.#glyphs.width(from, end)
   }
 
   /** Returns the segment that the next line starts in. */
-  #drawLine(paragraph: Paragraph, segments: readonly Segment[], first: number, from: number, to: number): number {
+  #addLine(
+    { style, mark }: Paragraph,
+    segments: readonly Segment[],
+    first: number,
+    { from, to, indent, limit }: Line,
+    column: Column,
+    { left, width }: Span,
+  ): number {
     let above = 0
     let below = 0
     const extend = ({ ascent, descent, gap }: Font['line'], size: number, isFirst: boolean) => {
@@ -284,58 +319,77 @@ class Flow {
     }
     let last = first
     if (from === to) {
-      extend(this.#mainFace(paragraph.mark).font.line, paragraph.mark.size, true)
+      extend(this.#mainFace(mark).font.line, mark.size, true)
     } else {
       for (let index = first; index < segments.length; index++) {
         const segment = segments[index]
         if (!segment) break
-        extend(segment.face.font.line, segment.size, index === first)
+        extend(segment.face.font.line, segment.style.size, index === first)
+        if (segment.picture) above = Math.max(above, segment.picture.height)
         last = index
         if (segment.to >= to) break
       }
     }
-    const baseline = this.#reserve(above + below) + above
-    let x = this.#setup.left
-    if (paragraph.alignment !== 'left') {
-      const free = this.#width - this.#visibleWidth(from, to)
-      x += paragraph.alignment === 'right' ? free : free / 2
+    const { height, baseline } = lineBox(style, above, below)
+    const band = emptyBand(height)
+    if (style.shade !== NO_FILL) {
+      const start = style.left + Math.min(0, style.firstLine)
+      band.fills.push({ x: left + start, y: 0, width: width - style.right - start, height, colour: style.shade })
+    }
+    let x = left + indent
+    if (style.alignment !== 'left') {
+      const free = limit - this.#visibleWidth(from, to)
+      x += style.alignment === 'right' ? free : free / 2
     }
     let start = from
     for (let index = first; index <= last && start < to; index++) {
       const segment = segments[index]
       if (!segment) break
       const end = Math.min(segment.to, to)
-      const run = new Run(this.#glyphs, segment, start, end, x, baseline)
-      this.#page.runs.push(run)
-      if (index < last) x += run.width()
+      x = this.#draw(segment, start, end, x, baseline, band, index === last)
       start = end
     }
+    column.add(band)
     return segments[last]?.to === to ? last + 1 : last
+  }
+
+  /** Returns where the next segment starts. The last one of a line needs no measure. */
+  #draw(segment: Segment, from: number, to: number, x: number, baseline: number, band: Band, isLast: boolean): number {
+    const { face, style, isTab, picture } = segment
+    if (picture) {
+      const { part, width, height } = picture
+      if (this.#images.has(part)) band.images.push({ x, y: baseline - height, width, height, part })
+      return x + width
+    }
+    if (!isTab) band.runs.push(new Run(this.#glyphs, face, style, from, to, x, baseline))
+    if (isLast && style.shade === NO_FILL) return x
+    const width = this.#glyphs.width(from, to)
+    if (style.shade !== NO_FILL) {
+      const { ascent, descent, gap } = face.font.line
+      const y = baseline - ascent * style.size
+      band.fills.push({ x, y, width, height: (ascent + descent + gap) * style.size, colour: style.shade })
+    }
+    return x + width
   }
 
   /** Leaves the trailing spaces out. */
   #visibleWidth(from: number, to: number): number {
-    const { widths, characters } = this.#glyphs
+    const { characters } = this.#glyphs
     let end = to
     while (end > from && characters[end - 1] === SPACE) end--
-    let width = 0
-    for (let index = from; index < end; index++) width += widths[index] ?? 0
-    return width
+    return this.#glyphs.width(from, end)
   }
+}
 
-  /** Returns the top of a free band of this height. A band taller than a page gets its own page. */
-  #reserve(height: number): number {
-    const bottom = this.#setup.height - this.#setup.bottom
-    if (this.#top + height > bottom && this.#top > this.#setup.top) this.#breakPage()
-    const top = this.#top
-    this.#top += height
-    return top
+/** Applies the line spacing to a line of this natural size. */
+function lineBox({ line, lineRule }: ParagraphStyle, above: number, below: number) {
+  const natural = above + below
+  if (lineRule === 'exact') return { height: line, baseline: line * ABOVE_BASELINE }
+  if (lineRule === 'atLeast') {
+    const height = Math.max(line, natural)
+    return { height, baseline: above + height - natural }
   }
-
-  #breakPage(): Page {
-    this.#page = { width: this.#setup.width, height: this.#setup.height, runs: [] }
-    this.pages.push(this.#page)
-    this.#top = this.#setup.top
-    return this.#page
-  }
+  const height = natural * line
+  // A wider line grows below the text, and a tighter one loses space above it.
+  return { height, baseline: above + Math.min(0, height - natural) }
 }

@@ -1,5 +1,7 @@
 import type { Codec } from './codec.ts'
+import { BLACK, type Colour } from './colours.ts'
 import { pdfNotWritten } from './errors.ts'
+import type { ImageFile } from './images.ts'
 import type { Face, Layout, Page } from './layout.ts'
 import { viewOf } from './font.ts'
 import { subset } from './subset.ts'
@@ -12,7 +14,7 @@ const OBJECTS_PER_FACE = 5
 /** The most entries one block of a character map may hold. */
 const MAX_ENTRIES = 100
 
-export async function writePdf({ pages, faces }: Layout, codec: Codec): Promise<Uint8Array> {
+export async function writePdf({ pages, faces, images }: Layout, codec: Codec): Promise<Uint8Array> {
   for (const { width, height } of pages) {
     if (!(width > 0 && height > 0 && width < Infinity && height < Infinity)) {
       throw pdfNotWritten('the page has no area')
@@ -20,7 +22,9 @@ export async function writePdf({ pages, faces }: Layout, codec: Codec): Promise<
   }
   const faceNames = new Map(faces.map((face, index) => [face, `/F${index}`]))
   // Each stream starts to compress while the next one is written.
-  const contents = pages.map((page) => codec.deflate(contentOf(page, faceNames)))
+  const used = [...new Set(pages.flatMap((page) => page.images.map(({ part }) => part)))]
+  const imageNames = new Map(used.map((part, index) => [part, `/I${index}`]))
+  const contents = pages.map((page) => codec.deflate(contentOf(page, faceNames, imageNames)))
   const fontObjects = faces.map((face, index) => fontObject(face, index, pageObject(pages.length) + index * OBJECTS_PER_FACE, codec))
 
   const file = new PdfFile()
@@ -28,7 +32,10 @@ export async function writePdf({ pages, faces }: Layout, codec: Codec): Promise<
   const kids = pages.map((_, index) => `${pageObject(index)} 0 R`)
   file.object(PAGES, `<</Type/Pages/Count ${pages.length}/Kids[${kids.join(' ')}]>>`)
   const fonts = faces.map((_, index) => `/F${index} ${pageObject(pages.length) + index * OBJECTS_PER_FACE} 0 R`)
-  file.object(RESOURCES, `<</Font<<${fonts.join('')}>>>>`)
+  const firstImage = pageObject(pages.length) + faces.length * OBJECTS_PER_FACE
+  const imageObjects = objectsOf(used, images, firstImage)
+  const objects = used.length > 0 ? `/XObject<<${used.map((part) => `${imageNames.get(part)} ${imageObjects.ids.get(part)} 0 R`).join('')}>>` : ''
+  file.object(RESOURCES, `<</Font<<${fonts.join('')}>>${objects}>>`)
   for (const [index, { width, height }] of pages.entries()) {
     const id = pageObject(index)
     const box = `[0 0 ${decimal(width)} ${decimal(height)}]`
@@ -39,7 +46,33 @@ export async function writePdf({ pages, faces }: Layout, codec: Codec): Promise<
     if (data) file.stream(id, entries, data)
     else file.object(id, `<<${entries}>>`)
   }
+  for (const { id, entries, data, filter } of imageObjects.objects) file.stream(id, entries, data, filter)
   return file.finish()
+}
+
+interface ImageObject {
+  readonly id: number
+  readonly entries: string
+  readonly data: Uint8Array
+  readonly filter: string
+}
+
+/** The objects of the images, each one after its mask. */
+function objectsOf(parts: readonly string[], images: ReadonlyMap<string, ImageFile>, first: number) {
+  const objects: ImageObject[] = []
+  const ids = new Map<string, number>()
+  const add = (entries: string, data: Uint8Array, filter: string) => {
+    const id = first + objects.length
+    objects.push({ id, entries: `/Type/XObject/Subtype/Image${entries}`, data, filter })
+    return id
+  }
+  for (const part of parts) {
+    const image = images.get(part)
+    if (!image) continue
+    const mask = image.mask && `/SMask ${add(image.mask.entries, image.mask.data, 'FlateDecode')} 0 R`
+    ids.set(part, add(image.entries + (mask ?? ''), image.data, image.filter))
+  }
+  return { objects, ids }
 }
 
 const pageObject = (index: number) => FIRST_FREE + index * 2
@@ -47,41 +80,92 @@ const pageObject = (index: number) => FIRST_FREE + index * 2
 /** At most three decimals, which is far below what a reader can show. */
 const decimal = (value: number) => String(Math.round(value * 1000) / 1000)
 
-function contentOf({ runs, height }: Page, faceNames: ReadonlyMap<Face, string>): Uint8Array {
-  // Each glyph is two bytes, and a backslash may stand before each of them.
-  const size = runs.reduce((sum, { from, to }) => sum + (to - from) * 4 + 80, 16)
-  const content = new Uint8Array(size)
-  let at = 0
-  const write = (text: string) => {
-    for (let index = 0; index < text.length; index++) content[at++] = text.charCodeAt(index)
+/** The content of a page, in a buffer that grows. */
+class Content {
+  #bytes = new Uint8Array(4096)
+  #at = 0
+
+  write(text: string): void {
+    this.#reserve(text.length)
+    for (let index = 0; index < text.length; index++) this.#bytes[this.#at++] = text.charCodeAt(index)
   }
-  const writeByte = (byte: number) => {
-    // A parenthesis, a backslash or a carriage return would be read as something else.
-    if (byte === 0x28 || byte === 0x29 || byte === 0x5c) content[at++] = 0x5c
-    if (byte === 0x0d) {
-      content[at++] = 0x5c
-      content[at++] = 0x72
-    } else {
-      content[at++] = byte
-    }
-  }
-  write('BT\n')
-  let font = ''
-  for (const { face, size, x, baseline, codes, from, to } of runs) {
-    const wanted = `${faceNames.get(face)} ${decimal(size)} Tf\n`
-    if (wanted !== font) write(wanted)
-    font = wanted
-    write(`1 0 0 1 ${decimal(x)} ${decimal(height - baseline)} Tm(`)
+
+  /** Two bytes per glyph. */
+  writeCodes(codes: Uint16Array, from: number, to: number): void {
+    // A backslash may stand before each byte.
+    this.#reserve((to - from) * 4)
     for (let index = from; index < to; index++) {
       const code = codes[index] ?? 0
-      writeByte(code >> 8)
-      writeByte(code & 0xff)
+      this.#writeByte(code >> 8)
+      this.#writeByte(code & 0xff)
     }
-    write(')Tj\n')
   }
-  write('ET')
-  return content.subarray(0, at)
+
+  finish(): Uint8Array {
+    return this.#bytes.subarray(0, this.#at)
+  }
+
+  #writeByte(byte: number): void {
+    const bytes = this.#bytes
+    // A parenthesis, a backslash or a carriage return would be read as something else.
+    if (byte === 0x28 || byte === 0x29 || byte === 0x5c) bytes[this.#at++] = 0x5c
+    if (byte === 0x0d) {
+      bytes[this.#at++] = 0x5c
+      bytes[this.#at++] = 0x72
+    } else {
+      bytes[this.#at++] = byte
+    }
+  }
+
+  #reserve(count: number): void {
+    if (this.#at + count <= this.#bytes.length) return
+    const grown = new Uint8Array(Math.max(this.#at + count, this.#bytes.length * 2))
+    grown.set(this.#bytes)
+    this.#bytes = grown
+  }
 }
+
+function contentOf(
+  { runs, fills, images, height }: Page,
+  faceNames: ReadonlyMap<Face, string>,
+  imageNames: ReadonlyMap<string, string>,
+): Uint8Array {
+  const content = new Content()
+  let colour = BLACK
+  const use = (wanted: Colour) => {
+    if (wanted !== colour) content.write(`${operandsOf(wanted)} rg\n`)
+    colour = wanted
+  }
+  for (const fill of fills) {
+    use(fill.colour)
+    const bottom = height - fill.y - fill.height
+    content.write(`${decimal(fill.x)} ${decimal(bottom)} ${decimal(fill.width)} ${decimal(fill.height)} re f\n`)
+  }
+  for (const { x, y, width, height: tall, part } of images) {
+    const matrix = [width, 0, 0, tall, x, height - y - tall].map(decimal).join(' ')
+    content.write(`q ${matrix} cm ${imageNames.get(part)} Do Q\n`)
+  }
+  content.write('BT\n')
+  let font = ''
+  let spacing = 0
+  for (const { face, style, x, baseline, codes, from, to } of runs) {
+    const wanted = `${faceNames.get(face)} ${decimal(style.size)} Tf\n`
+    if (wanted !== font) content.write(wanted)
+    font = wanted
+    use(style.colour)
+    if (style.spacing !== spacing) content.write(`${decimal(style.spacing)} Tc\n`)
+    spacing = style.spacing
+    content.write(`1 0 0 1 ${decimal(x)} ${decimal(height - baseline)} Tm(`)
+    content.writeCodes(codes, from, to)
+    content.write(')Tj\n')
+  }
+  content.write('ET')
+  return content.finish()
+}
+
+/** From 0 to 1 for red, green and blue. */
+const operandsOf = (colour: Colour) =>
+  [0, 2, 4].map((at) => decimal(Number.parseInt(colour.slice(at, at + 2), 16) / 255)).join(' ')
 
 interface PdfObject {
   readonly id: number
@@ -192,9 +276,9 @@ class PdfFile {
     this.#write(`${id} 0 obj\n${body}\nendobj\n`)
   }
 
-  stream(id: number, entries: string, compressed: Uint8Array): void {
+  stream(id: number, entries: string, compressed: Uint8Array, filter = 'FlateDecode'): void {
     this.#offsets[id] = this.#length
-    this.#write(`${id} 0 obj\n<<${entries}/Filter/FlateDecode/Length ${compressed.length}>>stream\n`)
+    this.#write(`${id} 0 obj\n<<${entries}/Filter/${filter}/Length ${compressed.length}>>stream\n`)
     this.#append(compressed)
     this.#write('\nendstream\nendobj\n')
   }

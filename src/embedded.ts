@@ -1,6 +1,7 @@
 import type { Codec } from './codec.ts'
 import type { FontRequest } from './fonts.ts'
 import { Package } from './package.ts'
+import { readRelationships } from './relationships.ts'
 import { XmlReader } from './xml.ts'
 
 /** A font file that travels inside a docx. It may hold only the characters of that document. */
@@ -23,11 +24,11 @@ export async function readEmbeddedFonts(docx: Uint8Array, codec: Codec): Promise
   const zip = new Package(docx, codec)
   const table = await zip.readOptional('word/fontTable.xml')
   if (table === undefined) return []
-  const targets = readTargets((await zip.readOptional('word/_rels/fontTable.xml.rels')) ?? '<Relationships/>')
+  const targets = readRelationships(await zip.readOptional('word/_rels/fontTable.xml.rels'))
   const fonts = await Promise.all(
     readReferences(table).map(async ({ relationship, key, ...request }) => {
       const target = targets.get(relationship)
-      const file = target === undefined ? undefined : await zip.readBytes(partName(target))
+      const file = target === undefined ? undefined : await zip.readBytes(target)
       return file ? [{ ...request, file: key ? unscrambled(file, key) : file }] : []
     }),
   )
@@ -52,20 +53,6 @@ function readReferences(xml: string): Reference[] {
   })
   return references
 }
-
-function readTargets(xml: string): Map<string, string> {
-  const reader = new XmlReader(xml)
-  const targets = new Map<string, string>()
-  reader.children('Relationships', () => {
-    const id = reader.attribute('Id')
-    const target = reader.attribute('Target')
-    if (id !== undefined && target !== undefined) targets.set(id, target)
-  })
-  return targets
-}
-
-/** A target is relative to `word/`, unless it starts with a slash. */
-const partName = (target: string) => (target.startsWith('/') ? target.slice(1) : `word/${target}`)
 
 /** Reads a GUID such as `{DC7B6525-41D4-01A2-CBB0-CA3AB14A0379}`, digit pairs in the order written. */
 function parseKey(guid: string): number[] | undefined {

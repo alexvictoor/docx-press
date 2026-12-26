@@ -21,7 +21,7 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] applies the font size of `w:sz`
 - [x] picks the bold and the italic face
 - [x] treats `w:b w:val="0"` as not bold
-- [ ] applies `w:color`
+- [x] applies `w:color`
 - [x] keeps a line of mixed sizes on one baseline
 - [x] gives an empty paragraph the height of its paragraph mark
 - [x] picks the family of `w:rFonts` for Latin text
@@ -30,8 +30,10 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] falls back to the first font for any other family, with a warning
 - [x] warns when a family lacks the bold or the italic face
 - [x] lists the fonts that the text of a document needs
-- [ ] underlines, strikes, highlights and shades
-- [ ] applies caps, small caps, super and subscript, spacing, position
+- [x] highlights and shades
+- [ ] underlines and strikes
+- [x] applies the spacing between characters
+- [ ] applies caps, small caps, super and subscript, position
 - [ ] hides `w:vanish` text
 
 ## 4. Styles
@@ -42,18 +44,22 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] lets a direct property win over a style
 - [x] toggles `w:b` between style levels
 - [x] resolves theme fonts
-- [ ] resolves theme colours
+- [x] uses the colour that Word stores next to a theme colour
+- [ ] resolves a theme colour that comes without it
 - [x] survives a `w:basedOn` cycle
 
 ## 5. Paragraph properties
 - [x] centres and right-aligns with `w:jc`
 - [ ] justifies every line but the last
-- [ ] indents left, right, first line and hanging
-- [ ] adds spacing before and after, and collapses contextual spacing
-- [ ] applies line spacing: auto, exact, at least
+- [x] indents left, right, first line and hanging
+- [x] adds spacing before and after, and collapses contextual spacing
+- [ ] compares line and paragraph spacing with Word
+- [x] applies line spacing: auto, exact, at least
 - [ ] honours keepNext, keepLines, pageBreakBefore, widowControl
-- [ ] draws paragraph borders and shading
-- [ ] aligns on tab stops: left, centre, right, decimal, with leaders
+- [x] shades paragraphs
+- [ ] draws paragraph borders
+- [x] aligns on tab stops: left, centre, right, decimal
+- [ ] draws the leaders of tabs
 
 ## 6. Text shaping
 - [ ] kerns and applies ligatures
@@ -67,25 +73,27 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [ ] lays out columns
 
 ## 8. Lists
-- [ ] numbers a list from `numbering.xml`
-- [ ] formats levels: decimal, letter, roman, bullet, multi-level text
-- [ ] restarts and overrides numbering
+- [x] numbers a list from `numbering.xml`
+- [x] formats levels: decimal, letter, roman, bullet, multi-level text
+- [x] restarts and overrides numbering
 
 ## 9. Tables
-- [ ] lays out cells in a fixed grid
-- [ ] sizes columns with autofit
-- [ ] merges cells with gridSpan and vMerge
-- [ ] resolves border conflicts, shading and cell margins
-- [ ] applies conditional table styles
-- [ ] splits a row across pages, repeats header rows
-- [ ] nests tables
-- [x] shows the text of a table one cell below the other, with a warning, until tables exist
+- [x] lays out cells in a fixed grid
+- [ ] sizes columns with autofit, from the text
+- [x] merges cells with gridSpan and vMerge
+- [x] resolves border conflicts, shading and cell margins
+- [ ] draws double, dashed and dotted borders
+- [x] applies conditional table styles
+- [x] splits a row across pages, repeats header rows
+- [x] nests tables
 
 ## 10. Images and drawings
-- [ ] places an inline PNG and JPEG
+- [x] places an inline PNG and JPEG
 - [ ] anchors a floating image and wraps text around it
 - [ ] draws DrawingML shapes and text boxes
-- [ ] draws the fallback of `mc:AlternateContent`
+- [x] reads one form of `mc:AlternateContent`
+- [ ] crops and turns images
+- [ ] draws an interlaced PNG
 - [ ] draws charts, SmartArt, EMF, WMF, VML
 
 ## 11. Headers, footers, fields
@@ -106,7 +114,7 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] skips an unknown element and reports a warning
 - [x] reads entities and character references
 - [x] reports the parts it does not read
-- [ ] returns one of its own errors on any malformed input (fuzzing)
+- [ ] returns one of its own errors on any malformed input (fuzzed by hand, without a test)
 - [ ] reads the main part from the package relationships, not a fixed path
 - [ ] reads the strict namespace variant
 - [ ] ignores a size or a page length that is zero, negative, infinite or not a number

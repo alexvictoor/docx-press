@@ -1,10 +1,16 @@
+import { BLACK, type Colour, NO_FILL } from './colours.ts'
 import {
   type Alignment,
+  type LineRule,
   type ParagraphProperties,
   type RunProperties,
+  type TabStop,
+  inherit,
   readParagraphProperties,
   readRunProperties,
 } from './properties.ts'
+import { readCellProperties, readTableProperties } from './table-properties.ts'
+import { type Region, type TableStyle, complete, emptyRegion, emptyTableStyle, inheritTableStyle, isRegion } from './table-styles.ts'
 import type { Theme } from './theme.ts'
 import { XmlReader } from './xml.ts'
 
@@ -13,24 +19,70 @@ export interface TextStyle {
   readonly size: number
   readonly bold: boolean
   readonly italic: boolean
+  readonly colour: Colour
+  /** The colour behind the text, or `NO_FILL`. */
+  readonly shade: Colour
+  /** Added after each character, in points. */
+  readonly spacing: number
+}
+
+export const isSameStyle = (a: TextStyle, b: TextStyle) =>
+  a.family === b.family &&
+  a.size === b.size &&
+  a.bold === b.bold &&
+  a.italic === b.italic &&
+  a.colour === b.colour &&
+  a.shade === b.shade &&
+  a.spacing === b.spacing
+
+/** How a paragraph looks. Lengths are in points. */
+export interface ParagraphStyle {
+  readonly id: string | undefined
+  readonly alignment: Alignment
+  readonly left: number
+  readonly right: number
+  readonly firstLine: number
+  readonly before: number
+  readonly after: number
+  readonly automaticBefore: boolean
+  readonly automaticAfter: boolean
+  /** A factor for the rule `auto`, else points. */
+  readonly line: number
+  readonly lineRule: LineRule
+  readonly contextual: boolean
+  readonly shade: Colour
+  /** By position. */
+  readonly tabs: readonly TabStop[]
+}
+
+/** The properties that come from around a paragraph: its list level and its table. */
+export interface Surroundings {
+  readonly level?: ParagraphProperties | undefined
+  readonly tableParagraph?: ParagraphProperties | undefined
+  readonly tableRun?: RunProperties | undefined
 }
 
 interface Style {
   basedOn?: string | undefined
   run: RunProperties
   paragraph: ParagraphProperties
+  /** The paragraph properties set at the level of the numbering or nearer. They win over those of the list. */
+  overList: ParagraphProperties
+  /** Only a table style fills these. */
+  table: TableStyle
   unsupported: Set<string>
 }
 
 /** The size Word uses when no style sets one. */
 const DEFAULT_SIZE = 10
 
-const emptyStyle = (): Style => ({ run: {}, paragraph: { mark: {} }, unsupported: new Set() })
+const emptyStyle = (): Style => ({ run: {}, paragraph: {}, overList: {}, table: emptyTableStyle(), unsupported: new Set() })
 
 /** The styles of a document, with their inheritance resolved. */
 export class Styles {
   #defaults = emptyStyle()
   #defaultParagraph: string | undefined
+  #defaultTable: string | undefined
   readonly #byId = new Map<string, Style>()
 
   static read(xml: string, theme: Theme): Styles {
@@ -44,9 +96,11 @@ export class Styles {
         const id = reader.attribute('w:styleId')
         const isDefault = ['1', 'true', 'on'].includes(reader.attribute('w:default') ?? '')
         const isParagraph = reader.attribute('w:type') === 'paragraph'
+        const isTable = reader.attribute('w:type') === 'table'
         const style = readStyle(reader, theme)
         if (id === undefined) return
         if (isParagraph && isDefault) styles.#defaultParagraph = id
+        if (isTable && isDefault) styles.#defaultTable = id
         own.set(id, style)
       } else if (name !== 'styles') {
         reader.skipSilently()
@@ -56,25 +110,73 @@ export class Styles {
     return styles
   }
 
-  alignment(direct: ParagraphProperties): Alignment {
-    return (
-      direct.alignment ??
-      this.#paragraph(direct)?.paragraph.alignment ??
-      this.#defaults.paragraph.alignment ??
-      'left'
-    )
+  /** The style of a paragraph, by its name in the file. */
+  idOf(direct: ParagraphProperties): string | undefined {
+    return direct.style ?? this.#defaultParagraph
   }
 
-  textStyle(paragraph: ParagraphProperties, direct: RunProperties): TextStyle {
+  /** The numbering and the level of a paragraph, from itself or from its style. */
+  listOf(direct: ParagraphProperties): { list: number | undefined; level: number | undefined } {
+    const style = this.#paragraph(direct)?.paragraph
+    return { list: direct.list ?? style?.list, level: direct.level ?? style?.level }
+  }
+
+  paragraphStyle(direct: ParagraphProperties, { level, tableParagraph }: Surroundings = {}): ParagraphStyle {
+    const style = this.#paragraph(direct)
+    const all = inherit({}, direct)
+    if (level) {
+      if (direct.list === undefined) inherit(all, style?.overList)
+      inherit(all, level)
+    }
+    inherit(all, style?.paragraph)
+    inherit(all, tableParagraph)
+    inherit(all, this.#defaults.paragraph)
+    const lineRule = all.lineRule ?? 'auto'
+    return {
+      id: this.idOf(direct),
+      alignment: all.alignment ?? 'left',
+      left: all.left ?? 0,
+      right: all.right ?? 0,
+      firstLine: all.firstLine ?? 0,
+      before: all.before ?? 0,
+      after: all.after ?? 0,
+      automaticBefore: all.automaticBefore ?? false,
+      automaticAfter: all.automaticAfter ?? false,
+      line: lineRule === 'auto' ? (all.line ?? 240) / 240 : (all.line ?? 0) / 20,
+      lineRule,
+      contextual: all.contextual ?? false,
+      shade: all.shade ?? NO_FILL,
+      tabs: all.tabs ? stopsOf(all.tabs) : [],
+    }
+  }
+
+  textStyle(paragraph: ParagraphProperties, direct: RunProperties, { tableRun = {} }: Surroundings = {}): TextStyle {
     const character = this.#character(direct)?.run ?? {}
     const block = this.#paragraph(paragraph)?.run ?? {}
     const base = this.#defaults.run
+    const first = <K extends keyof RunProperties>(key: K): RunProperties[K] =>
+      direct[key] ?? character[key] ?? block[key] ?? tableRun[key] ?? base[key]
+    const toggle = (key: 'bold' | 'italic') =>
+      direct[key] ?? toggled(block[key], character[key]) ?? tableRun[key] ?? base[key] ?? false
     return {
-      family: direct.family ?? character.family ?? block.family ?? base.family,
-      size: direct.size ?? character.size ?? block.size ?? base.size ?? DEFAULT_SIZE,
-      bold: direct.bold ?? toggled(block.bold, character.bold) ?? base.bold ?? false,
-      italic: direct.italic ?? toggled(block.italic, character.italic) ?? base.italic ?? false,
+      family: first('family'),
+      size: first('size') ?? DEFAULT_SIZE,
+      bold: toggle('bold'),
+      italic: toggle('italic'),
+      colour: first('colour') ?? BLACK,
+      shade: first('highlight') || (first('shade') ?? NO_FILL),
+      spacing: first('spacing') ?? 0,
     }
+  }
+
+  /** How a table style dresses a table and its text. */
+  tableStyle(id: string | undefined): TableStyle & Pick<Style, 'run' | 'paragraph'> {
+    const { table, run, paragraph } = this.#table(id) ?? emptyStyle()
+    return { ...table, run, paragraph }
+  }
+
+  unsupportedInTable(id: string | undefined): Iterable<string> {
+    return this.#table(id)?.unsupported ?? []
   }
 
   /** The unsupported elements that apply to every document. */
@@ -95,9 +197,19 @@ export class Styles {
     return this.#byId.get(style ?? '') ?? this.#byId.get(this.#defaultParagraph ?? '')
   }
 
+  #table(id: string | undefined): Style | undefined {
+    return this.#byId.get(id ?? '') ?? this.#byId.get(this.#defaultTable ?? '')
+  }
+
   #character({ style }: RunProperties): Style | undefined {
     return this.#byId.get(style ?? '')
   }
+}
+
+/** The last word on each position, in the order of the positions. */
+function stopsOf(tabs: readonly TabStop[]): TabStop[] {
+  const byPosition = new Map(tabs.map((tab) => [tab.at, tab]))
+  return [...byPosition.values()].filter(({ kind }) => kind !== 'clear').sort((a, b) => a.at - b.at)
 }
 
 /** A property that both styles turn on cancels out. */
@@ -114,17 +226,29 @@ function resolve(id: string, own: ReadonlyMap<string, Style>): Style {
   while (next !== undefined && !seen.has(next)) {
     const style = own.get(next)
     if (!style) break
-    const { run, paragraph } = resolved
-    run.family ??= style.run.family
-    run.size ??= style.run.size
-    run.bold ??= style.run.bold
-    run.italic ??= style.run.italic
-    paragraph.alignment ??= style.paragraph.alignment
+    if (resolved.paragraph.list === undefined) inherit(resolved.overList, style.paragraph)
+    inherit(resolved.run, style.run)
+    inherit(resolved.paragraph, style.paragraph)
+    inheritTableStyle(resolved.table, style.table)
     for (const element of style.unsupported) resolved.unsupported.add(element)
     seen.add(next)
     next = style.basedOn
   }
   return resolved
+}
+
+function readRegion(reader: XmlReader, theme: Theme, { regions }: TableStyle): void {
+  const type = reader.attribute('w:type') ?? ''
+  const region: Region = emptyRegion()
+  reader.children('tblStylePr', (name) => {
+    if (name === 'rPr') region.run = readRunProperties(reader, theme)
+    else if (name === 'pPr') region.paragraph = readParagraphProperties(reader, theme)
+    else if (name === 'tcPr') region.cell = readCellProperties(reader)
+    // Some styles keep the borders of a region here.
+    else if (name === 'tblPr') region.cell = complete(region.cell, { borders: readTableProperties(reader).borders, margins: {} })
+    else reader.skipSilently()
+  })
+  if (isRegion(type)) regions.set(type, region)
 }
 
 function readStyle(reader: XmlReader, theme: Theme): Style {
@@ -134,6 +258,9 @@ function readStyle(reader: XmlReader, theme: Theme): Style {
       if (name === 'basedOn') style.basedOn = reader.attribute('w:val')
       else if (name === 'rPr') style.run = readRunProperties(reader, theme)
       else if (name === 'pPr') style.paragraph = readParagraphProperties(reader, theme)
+      else if (name === 'tblPr') complete(style.table.table, readTableProperties(reader))
+      else if (name === 'tcPr') style.table.regions.set('wholeTable', { ...emptyRegion(), cell: readCellProperties(reader) })
+      else if (name === 'tblStylePr') readRegion(reader, theme, style.table)
       else if (name !== 'rPrDefault' && name !== 'pPrDefault') reader.skipSilently()
     })
     return style

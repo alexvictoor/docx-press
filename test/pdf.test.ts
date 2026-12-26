@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { inflateSync } from 'node:zlib'
 import { docx } from './docx.ts'
+import { png } from './images.ts'
 import { type Font, readFont, viewOf } from '../src/font.ts'
 import { codec } from '../src/node-codec.ts'
 import { createRenderer } from '../src/node.ts'
@@ -22,6 +23,18 @@ async function streamsOf(text: string, font: Uint8Array): Promise<Buffer[]> {
     const start = index + head.length
     return inflateSync(file.subarray(start, start + Number(length)))
   })
+}
+
+/** The content of the first page of a document. */
+async function contentOf(body: string, font: Uint8Array): Promise<string> {
+  const { pdf } = await (await createRenderer({ fonts: [font] })).render(docx(body))
+  return firstPageOf(Buffer.from(pdf))
+}
+
+function firstPageOf(file: Buffer): string {
+  const [head = '', length] = /\/Contents 5 0 R[^]*?\n5 0 obj\n<<\/Filter\/FlateDecode\/Length (\d+)>>stream\n/.exec(file.toString('latin1')) ?? []
+  const start = file.toString('latin1').indexOf(head) + head.length
+  return inflateSync(file.subarray(start, start + Number(length))).toString('latin1')
 }
 
 async function embeddedFont(text: string, font: Uint8Array): Promise<Font> {
@@ -117,4 +130,42 @@ test('writes bytes that mean something in a PDF string as text', async () => {
     Array.from({ length: codes.length / 2 }, (_, index) => codes.charCodeAt(index * 2 + 1)),
     Array.from({ length: 95 }, (_, index) => index + 1),
   )
+})
+
+test('writes the fills before the text, with their colours, and the space between characters', async () => {
+  const font = await fixture('LiberationSerif-Regular.ttf')
+  const body = `<w:p><w:r><w:rPr><w:color w:val="FF0000"/><w:highlight w:val="yellow"/><w:spacing w:val="20"/></w:rPr><w:t>a</w:t></w:r>
+    <w:r><w:t>b</w:t></w:r></w:p>`
+
+  const content = await contentOf(body, font)
+
+  assert.match(content, /^1 1 0 rg\n72 708\.501 5\.438 11\.499 re f\nBT\n\/F0 10 Tf\n1 0 0 rg\n1 Tc\n1 0 0 1 72 711\.089 Tm\(/)
+  assert.match(content, /0 0 0 rg\n0 Tc\n1 0 0 1 77\.438 711\.089 Tm\([^]*\)Tj\nET$/)
+})
+
+test('writes a page with many coloured runs whole', async () => {
+  const font = await fixture('LiberationSerif-Regular.ttf')
+  const run = (index: number) =>
+    `<w:r><w:rPr><w:color w:val="${index % 2 ? 'ABCDEF' : '123456'}"/><w:highlight w:val="yellow"/></w:rPr><w:t>a</w:t></w:r>`
+
+  const content = await contentOf(`<w:p>${Array.from({ length: 3000 }, (_, index) => run(index)).join('')}</w:p>`, font)
+
+  assert.equal(content.match(/Tj\n/g)?.length, 3000)
+  assert.match(content, /ET$/)
+})
+
+test('stores an image once, with its mask, and draws it at each place', async () => {
+  const drawing = `<w:drawing><wp:inline><wp:extent cx="254000" cy="127000"/><a:blip r:embed="r1"/></wp:inline></w:drawing>`
+  const file = docx(`<w:p><w:r>${drawing}${drawing}</w:r></w:p>`, {
+    'word/_rels/document.xml.rels': '<Relationships><Relationship Id="r1" Target="dot.png"/></Relationships>',
+    'word/dot.png': png({ width: 1, height: 1, colourType: 6, rows: [[1, 2, 3, 4]] }),
+  })
+
+  const { pdf } = await (await createRenderer({ fonts: [await fixture('LiberationSerif-Regular.ttf')] })).render(file)
+
+  const text = Buffer.from(pdf).toString('latin1')
+  const [, image] = /\/XObject<<\/I0 (\d+) 0 R>>/.exec(text) ?? []
+  assert.match(text, new RegExp(`\n${image} 0 obj\n<</Type/XObject/Subtype/Image/Width 1/Height 1[^>]*/SMask ${Number(image) - 1} 0 R/Filter`))
+  assert.equal(text.match(/\/Subtype\/Image/g)?.length, 2)
+  assert.match(firstPageOf(Buffer.from(pdf)), /^q 20 0 0 10 72 710 cm \/I0 Do Q\nq 20 0 0 10 92 710 cm \/I0 Do Q\nBT/)
 })

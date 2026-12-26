@@ -28,6 +28,30 @@ before it was dropped.
 ## Unsupported content warns, never fails
 The text around it still renders. The warnings are also the measure of coverage on real documents.
 
+## Lines and rows are bands
+The layout turns each line of text, and each row of a table, into a band: a strip that no page break cuts. A column
+stacks bands. The pages are one column and each cell is another, so a table inside a cell needs no code of its own.
+
+## Where the numbers come from
+Word was not available to measure against. The rules come from ECMA-376 and from published accounts of what Word does.
+
+- The space between two paragraphs is the larger of the two, as the example of `contextualSpacing` in ECMA-376 computes
+  it. They add up when `doNotUseHTMLParagraphAutoSpacing` is set.
+- Space above a paragraph is dropped at the top of a page, except after a page break that the text asks for.
+- The edge of a table lines up with the margin from Word 2013 on, and its text before.
+- **To check against Word:** the place of the baseline in a line of exact height (80 % from the top), the side on which
+  other line spacings add their space, and the height that a border takes in a row.
+
+## Close enough, on purpose
+- Characters of the Symbol and Wingdings fonts become the closest one that common fonts have. Those fonts are not free.
+- Every border is drawn as a plain line, with a warning for the other styles.
+- A floating image is drawn in its line, with a warning, so that it never hides text.
+- Columns take the widths stored in the file. They are not computed from the text.
+
+## Images
+A JPEG and a PNG without transparency enter the PDF as they are. A PNG with transparency is decoded, because a PDF keeps
+colours and transparency apart. Interlaced PNG, GIF, EMF, WMF and SVG leave an empty place, with a warning.
+
 ## Fonts are found per document, by sources
 The document lists the faces it needs and `src/renderer.ts` asks the sources, which are asynchronous.
 

@@ -2,9 +2,17 @@
 
 Renders docx to PDF in the browser and in Node. It is TypeScript only: no wasm, no Office, no server.
 
-**Status: early.** It renders paragraphs with their styles, fonts, bold, italic, size, alignment, line breaks and
-page breaks. Spacing, colours, lists, tables and images are not supported yet. A render returns a warning for each
-element or part it does not support. [`docs/TEST_LIST.md`](docs/TEST_LIST.md) is the state of the coverage.
+**Status: early.** It renders:
+
+- text with its styles, fonts, bold, italic, size, colour, highlight and shading,
+- paragraphs with their alignment, indents, tabs, spacing and line spacing,
+- numbered and bulleted lists,
+- tables with merged cells, borders, shading, table styles, header rows and rows cut across pages,
+- PNG and JPEG images.
+
+Not yet: justified and underlined text, headers, footers and footnotes, text wrapped around images, sections and
+newspaper columns. A render returns a warning for each element or part it does not support.
+[`docs/TEST_LIST.md`](docs/TEST_LIST.md) is the state of the coverage.
 
 ## Use
 
@@ -39,12 +47,12 @@ From the command line, after a build: `node dist/cli.js in.docx out.pdf fonts/`.
 
 | Median, Apple silicon | Node | Chrome |
 | --- | --- | --- |
-| 1 page, first render with start-up | 8 ms | 5 ms |
+| 1 page, first render with start-up | 9 ms | 4 ms |
 | 1 page, warm | 0.6 ms | 0.8 ms |
-| 99 pages of plain text, warm | 20 ms | 29 ms |
-| 89 pages of short styled runs, warm | 42 ms | 63 ms |
+| 99 pages of plain text, warm | 21 ms | 29 ms |
+| 89 pages of short styled runs, warm | 47 ms | 67 ms |
 
-A browser downloads 16 KB with gzip, and 59 KB more the first time it meets a WOFF2 font.
+A browser downloads 27 KB with gzip, and 59 KB more the first time it meets a WOFF2 font.
 
 ## Develop
 
@@ -65,7 +73,10 @@ For a bare page without that download: build, serve this folder (`python3 -m htt
 
 ## Layout
 
-- `src/package.ts` (zip) → `document.ts` and `styles.ts` (XML to model) → `layout.ts` (pages of positioned runs) → `pdf.ts`.
+- `src/package.ts` (zip) → `document.ts` (XML to model) → `layout.ts` (pages of positioned runs) → `pdf.ts`.
+- `src/styles.ts`, `properties.ts`, `numbering.ts`, `tables.ts` and `table-styles.ts`: what the text looks like.
+- `src/columns.ts` and `table-layout.ts`: how lines and rows stack down pages and cells.
+- `src/images.ts`: PNG and JPEG files, in the form that a PDF holds.
 - `src/font.ts`, `woff2.ts`, `cff.ts`, `subset.ts`: font files.
 - `src/renderer.ts` and `sources.ts`: find the fonts of a document. `node.ts` and `browser.ts` are the two entries.
 - `test/cases.ts`: documents, each with the layout it must give.

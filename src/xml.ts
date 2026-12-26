@@ -112,6 +112,11 @@ export class XmlReader {
     }
   }
 
+  /** Visits the start of every element that is left, at any depth. */
+  elements(visit: (name: string) => void): void {
+    for (let token = this.next(); token !== END_OF_FILE; token = this.next()) if (token === START) visit(this.name)
+  }
+
   /** The text up to the end of the current element. */
   readText(): string {
     const element = this.name
@@ -140,6 +145,20 @@ export class XmlReader {
 
   warnAll(elements: Iterable<string>): void {
     for (const element of elements) this.unsupported.add(element)
+  }
+
+  /** Runs a read, then comes back to where the reader was. */
+  ahead<T>(read: () => T): T {
+    const { name, text } = this
+    const [at, attributes, closesNext, open] = [this.#at, this.#attributes, this.#closesNext, [...this.#open]]
+    const value = read()
+    this.name = name
+    this.text = text
+    this.#at = at
+    this.#attributes = attributes
+    this.#closesNext = closesNext
+    this.#open.splice(0, this.#open.length, ...open)
+    return value
   }
 
   /** Runs a read, and returns the unsupported elements it met instead of reporting them. */
