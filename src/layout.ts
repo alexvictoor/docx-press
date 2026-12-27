@@ -414,7 +414,7 @@ class Composer {
       x = this.#draw(segment, at, next, x, baseline, band, index === last)
       at = next
     }
-    column.add(band)
+    column.add(band, isLast)
     return segments[last]?.to === to ? last + 1 : last
   }
 

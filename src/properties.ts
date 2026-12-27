@@ -52,6 +52,8 @@ export interface ParagraphProperties {
   borders?: ParagraphBorders | undefined
   /** Whether it stays on the page of what follows. */
   keepsNext?: boolean | undefined
+  /** Whether its first or its last line may stand alone on a page. */
+  allowsLoneLines?: boolean | undefined
   tabs?: readonly TabStop[] | undefined
   /** The numbering and the level of a list item. */
   list?: number | undefined
@@ -105,6 +107,7 @@ export function readParagraphProperties(reader: XmlReader, theme: Theme): Paragr
     else if (name === 'shd') properties.shade = readShading(reader)
     else if (name === 'pBdr') properties.borders = readParagraphBorders(reader)
     else if (name === 'keepNext') properties.keepsNext = reader.isOn()
+    else if (name === 'widowControl') properties.allowsLoneLines = !reader.isOn()
     else if (name === 'tab') properties.tabs = [...(properties.tabs ?? []), ...readTabStop(reader)]
     else if (name === 'numId') properties.list = reader.number('w:val')
     else if (name === 'ilvl') properties.level = reader.number('w:val')

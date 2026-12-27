@@ -61,6 +61,7 @@ export interface ParagraphStyle {
   readonly shade: Colour
   readonly borders: ParagraphBorders
   readonly keepsNext: boolean
+  readonly allowsLoneLines: boolean
   /** By position. */
   readonly tabs: readonly TabStop[]
 }
@@ -162,6 +163,7 @@ export class Styles {
       shade: all.shade ?? NO_FILL,
       borders: all.borders ?? NO_BORDERS,
       keepsNext: all.keepsNext ?? false,
+      allowsLoneLines: all.allowsLoneLines ?? false,
       tabs: all.tabs ? stopsOf(all.tabs) : [],
     }
   }

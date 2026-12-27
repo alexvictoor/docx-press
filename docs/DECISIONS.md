@@ -53,6 +53,8 @@ A docx is not trusted. A link is clickable when it starts with `http`, `https`, 
 a file or a script, stays plain text with a warning.
 
 ## Close enough, on purpose
+- The first and the last line of a paragraph never stand alone on a page, unless `widowControl` is off. The standard
+  makes this the default. Table cells ignore it, as Word is reported to do. This was not checked in Word.
 - A paragraph with `keepNext` stays whole, and only the first line or row that follows must be on its page.
 - Characters of the Symbol and Wingdings fonts become the closest one that common fonts have. Those fonts are not free.
 - Every border is drawn as a plain line, with a warning for the other styles.

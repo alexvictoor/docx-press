@@ -140,7 +140,8 @@ export abstract class Column {
     this.gap = hasText ? 0 : paragraph.before
   }
 
-  abstract add(band: Band): void
+  /** Takes a line, and whether it is the last of its paragraph, or another strip. */
+  abstract add(band: Band, isLastLine?: boolean): void
 
   /** The height that is left for the next band. */
   abstract get room(): number
@@ -210,10 +211,14 @@ export class Pages extends Column {
   #page: Page
   #top = 0
   #isEmpty = true
-  /** The bands that wait for what follows them, and whether they stand at the top of the page. */
+  /** The last bands, which no page break may separate, and whether they stand at the top of the page. */
   #held: { readonly band: Band; top: number; gap: number }[] = []
   #isHeldOnTop = false
-  #keepsNext = false
+  /** The paragraph that is added, and how many bands came since it started. */
+  #paragraph: ParagraphStyle | undefined
+  #count = 0
+  /** Whether what stands above must stay with the first band. */
+  #isKeptAbove = false
 
   constructor(setup: PageSetup, addsSpacing: boolean, edgesOf: (index: number) => Edges) {
     super(addsSpacing)
@@ -231,25 +236,27 @@ export class Pages extends Column {
   }
 
   /** A band taller than a page gets its own page. */
-  add(band: Band): void {
-    while (band.height > this.room && !this.#isEmpty) this.continueOnNextPage()
+  add(band: Band, isLastLine = false): void {
+    const isTied = this.#isTied(isLastLine)
+    while (band.height > this.room && !this.#isEmpty) this.#turnPage(isTied)
+    if (!isTied) this.#release()
     if (this.#held.length === 0) this.#isHeldOnTop = this.#isEmpty
     this.#top += this.gap
     this.#held.push({ band, top: this.#top, gap: this.gap })
     this.gap = 0
     this.#top += band.height
     if (band.height > 0) this.#isEmpty = false
-    if (!this.#keepsNext) this.#release()
+    this.#count++
   }
 
   override startParagraph(style: ParagraphStyle): void {
     super.startParagraph(style)
-    this.#keepsNext = style.keepsNext
+    this.#start(style)
   }
 
   override startOther(): void {
     super.startOther()
-    this.#keepsNext = false
+    this.#start(undefined)
   }
 
   override breakPage(paragraph: ParagraphStyle, hasText: boolean): void {
@@ -258,10 +265,28 @@ export class Pages extends Column {
     this.#open()
   }
 
-  /** What must stay with the text that follows moves too, unless it already starts the page. */
   continueOnNextPage(): void {
+    this.#turnPage(this.#isTied(false))
+  }
+
+  #start(paragraph: ParagraphStyle | undefined): void {
+    this.#isKeptAbove = this.#paragraph?.keepsNext ?? false
+    this.#paragraph = paragraph
+    this.#count = 0
+  }
+
+  /** Whether the next band must stand on the page of the one above. */
+  #isTied(isLastLine: boolean): boolean {
+    if (this.#count === 0) return this.#isKeptAbove
+    if (!this.#paragraph) return false
+    const { keepsNext, allowsLoneLines } = this.#paragraph
+    return keepsNext || (!allowsLoneLines && (this.#count === 1 || isLastLine))
+  }
+
+  /** What is tied to the next band moves too, unless it already starts the page. */
+  #turnPage(isTied: boolean): void {
     const [first] = this.#held
-    if (!first || this.#isHeldOnTop) {
+    if (!isTied || !first || this.#isHeldOnTop) {
       this.#release()
       this.#open()
       this.gap = 0

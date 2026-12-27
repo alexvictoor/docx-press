@@ -732,8 +732,35 @@ const HEADERS: readonly Case[] = [
   },
 ]
 
+/** One paragraph with these lines. */
+const broken = (texts: string, format = '') => paragraph([...texts].map((text) => run(text)).join('<w:r><w:br/></w:r>'), format)
+/** A page with room for this many lines. */
+const roomFor = (count: number) => page(4000, 840 + 230 * count, 'w:left="200" w:right="200" w:top="400" w:bottom="400"')
+const pagesOf = (count: number, ...pages: string[]) =>
+  pages.map((texts) => [`200 x ${42 + 11.5 * count}`, ...[...texts].map((text, index) => serif(`10,${(28.91 + 11.5 * index).toFixed(2)}`, text))])
+
+/** The first and the last line of a paragraph never stand alone on a page. */
+const LONE_LINES: readonly Case[] = [
+  { name: 'a last line with the line before it', body: broken('abcd') + roomFor(3), pages: pagesOf(3, 'ab', 'cd') },
+  { name: 'a first line with the line after it', body: paragraph(run('x')).repeat(2) + broken('abcd') + roomFor(3), pages: pagesOf(3, 'xx', 'ab', 'cd') },
+  { name: 'a paragraph of two lines on one page', body: paragraph(run('x')).repeat(2) + broken('ab') + roomFor(3), pages: pagesOf(3, 'xx', 'ab') },
+  { name: 'a paragraph of three lines on one page', body: paragraph(run('x')) + broken('abc') + roomFor(3), pages: pagesOf(3, 'x', 'abc') },
+  { name: 'a heading with a paragraph that moves', body: paragraph(run('x')) + paragraph(run('h'), '<w:keepNext/>') + broken('abc') + roomFor(4), pages: pagesOf(4, 'x', 'habc') },
+  { name: 'a paragraph of three lines on pages with room for two', body: broken('abc') + roomFor(2), pages: pagesOf(2, 'ab', 'c') },
+  { name: 'a lone last line that the paragraph allows', body: broken('abcd', '<w:widowControl w:val="0"/>') + roomFor(3), pages: pagesOf(3, 'abc', 'd') },
+  {
+    name: 'a lone last line that a style allows',
+    body: broken('abcd') + roomFor(3),
+    parts: styles('<w:docDefaults><w:pPrDefault><w:pPr><w:widowControl w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults>'),
+    pages: pagesOf(3, 'abc', 'd'),
+  },
+  // Word ignores the rule there.
+  { name: 'a lone last line in a table', body: table([2000], row(cell(broken('abcd')))) + roomFor(3), parts: MODERN, pages: pagesOf(3, 'abc', 'd') },
+]
+
 export const CASES: readonly Case[] = [
   ...HEADERS,
+  ...LONE_LINES,
   ...DETAILS,
   ...FORMATTING,
   ...LISTS,
@@ -967,11 +994,11 @@ export const CASES: readonly Case[] = [
         '10,80.91 10pt Liberation Serif | a ',
         '10,96.87 10pt Liberation Serif | bbb',
         '25,96.87 15pt Liberation Serif | b',
-        '10,114.11 15pt Liberation Serif | bbb ',
       ],
       [
         '44 x 200',
-        '10,85.37 15pt Liberation Serif | c',
+        '10,85.37 15pt Liberation Serif | bbb ',
+        '10,102.62 15pt Liberation Serif | c',
       ],
     ],
   },

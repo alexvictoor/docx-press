@@ -58,7 +58,8 @@ Add an item as soon as you think of it. Never write two tests ahead of the code.
 - [x] applies line spacing: auto, exact, at least
 - [x] honours keepNext
 - [ ] keeps the rows of a table together through the keepNext of their text
-- [ ] honours keepLines, pageBreakBefore, widowControl
+- [x] never leaves the first or the last line of a paragraph alone on a page (widowControl)
+- [ ] honours keepLines, pageBreakBefore
 - [x] shades paragraphs
 - [x] draws paragraph borders, in one box for equal neighbours
 - [x] aligns on tab stops: left, centre, right, decimal
