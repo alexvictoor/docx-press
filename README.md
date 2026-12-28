@@ -2,6 +2,9 @@
 
 Renders docx to PDF in the browser and in Node. It is TypeScript only: no wasm, no Office, no server.
 
+**[Try it in your browser](https://alexvictoor.github.io/docx-press/)**: choose a docx and see its PDF. The docx is rendered
+on your computer. Only the names of the fonts it lacks go to Google Fonts.
+
 **Status: early.** It renders:
 
 - text with its styles, fonts, bold, italic, size, colour, highlight, shading,
@@ -69,7 +72,8 @@ npm run bench                         # Node, after a build. For a browser, serv
 ```
 
 The demo page is in `demo/`: choose a docx and see its PDF in the viewer of PDF.js. `npm run build:demo` writes it to
-`site`, and `python3 -m http.server -d site` serves it. A push to `main` publishes it on GitHub Pages.
+`site`, and `python3 -m http.server -d site` serves it. A push to `main` publishes it on
+[GitHub Pages](https://alexvictoor.github.io/docx-press/).
 
 For a bare page without that download: build, serve this folder (`python3 -m http.server`) and open `/try.html`.
 
